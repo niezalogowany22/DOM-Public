@@ -17,11 +17,13 @@
  *   calendars                              → { calendars: [{ id, name }] }
  *   list  { calendarId, from, to }         → { events: [{ date, title, allDay, start, end, cat, tagged }] }
  *   sync  { calendarId, from, to, items, managedTitles } → { stats: { created, updated, deleted } }
+ *   event { calendarId, eventId?, date?, title, description } → { eventId }   (termin podlewania: usuwa stary, tworzy nowy całodniowy; bez date = tylko usuń)
  *   from/to: 'RRRR-MM-DD' (to — bez tego dnia); start/end: 'GG:MM'
  */
 
 const TAG = 'dom';         // znacznik wydarzeń utworzonych przez Dom
 const TAG_CAT = 'domCat';  // id kategorii z Dom
+const TAG_PLANT = 'domPlant'; // terminy podlewania — osobny znacznik, grafik ich nie rusza
 
 function doPost(e) {
   try {
@@ -32,6 +34,7 @@ function doPost(e) {
       case 'calendars': return out_({ ok: true, calendars: listCalendars_() });
       case 'list': return out_({ ok: true, events: listEvents_(req) });
       case 'sync': return out_({ ok: true, stats: sync_(req) });
+      case 'event': return out_({ ok: true, eventId: singleEvent_(req) });
       default: throw new Error('Nieznana akcja');
     }
   } catch (err) {
@@ -189,4 +192,19 @@ function create_(cal, it) {
   }
   tag_(ev, it);
   return ev;
+}
+
+// Pojedyncze wydarzenie całodniowe (np. termin podlewania). Usuwa poprzednie (eventId), tworzy nowe na `date`.
+function singleEvent_(req) {
+  const cal = calendar_(req.calendarId);
+  if (req.eventId) {
+    try {
+      const old = cal.getEventById(req.eventId);
+      if (old && old.getTag(TAG_PLANT) === '1') old.deleteEvent();
+    } catch (e) { /* już nie istnieje */ }
+  }
+  if (!req.date) return null;
+  const ev = cal.createAllDayEvent(String(req.title || 'Podlej').slice(0, 200), day_(req.date), { description: String(req.description || '').slice(0, 1000) });
+  ev.setTag(TAG_PLANT, '1');
+  return ev.getId();
 }

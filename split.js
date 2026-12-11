@@ -5,7 +5,7 @@ export const r2 = x => Math.round((x + Number.EPSILON) * 100) / 100;
 const nf = {};
 export function fmtMoney(v, cur = 'PLN') {
   const f = nf[cur] ||= new Intl.NumberFormat('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return f.format(v ?? 0) + ' ' + (cur === 'PLN' ? 'zł' : cur);
+  return f.format(v ?? 0) + '\u00a0' + (cur === 'PLN' ? 'zł' : cur);
 }
 export const fmtDate = d => d ? new Date(d + 'T12:00').toLocaleDateString('pl-PL', { day: 'numeric', month: 'short' }) : '';
 export const fmtDateLong = d => d ? new Date(d + 'T12:00').toLocaleDateString('pl-PL', { weekday: 'long', day: 'numeric', month: 'long' }) : '';

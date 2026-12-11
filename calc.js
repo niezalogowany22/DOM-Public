@@ -251,5 +251,5 @@ export function fmtNum(v, d = 3) {
 }
 export function fmtZl(v) {
   if (v == null || isNaN(v)) return '—';
-  return (+v).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' zł';
+  return (+v).toLocaleString('pl-PL', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '\u00a0zł';
 }

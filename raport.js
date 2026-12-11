@@ -7,7 +7,7 @@ import { wtabs, budgetMonth } from './budzet.js';
 
 const COLORS = [1, 2, 3, 4, 5, 6, 7, 8].map(i => `var(--chart-${i})`);   // tokens.css
 const daysIn = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo, 0).getDate(); };
-const zl0 = v => new Intl.NumberFormat('pl-PL', Math.abs(v) < 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 }).format(v) + ' zł';
+const zl0 = v => new Intl.NumberFormat('pl-PL', Math.abs(v) < 100 ? { minimumFractionDigits: 2, maximumFractionDigits: 2 } : { maximumFractionDigits: 0 }).format(v) + '\u00a0zł';
 
 function monthData(m, scope) {
   const g = db.homeGroup();
@@ -58,10 +58,10 @@ export function renderReport(params) {
   if (topShop && topShop[1].n > 1) insights.push(['cart', `Najczęściej: ${esc(topShop[0])} — ${topShop[1].n} razy, razem ${zl0(r2(topShop[1].v))}.`]);
   if (prevTotal > 0) {
     const prevSame = cur ? r2(monthData(addMonth(m, -1), scope).filter(e => +e.spent_on.slice(8, 10) <= elapsed).reduce((a, e) => a + inGroupCur(e), 0)) : prevTotal;
-    if (prevSame > 0) { const d = (total - prevSame) / prevSame * 100;
+    if (prevSame > 0 && total > 0) { const d = (total - prevSame) / prevSame * 100;
       insights.push([d > 0 ? 'trendUp' : 'trendDown', `${d > 0 ? 'Więcej' : 'Mniej'} niż w ${monthName(addMonth(m, -1)).toLowerCase().split(' ')[0]}${cur ? ' (te same dni)' : ''}: ${d > 0 ? '+' : ''}${Math.round(d)}%.`]); }
   }
-  if (elapsed && empty) insights.push(['leaf', `${empty} ${empty === 1 ? 'dzień' : 'dni'} bez żadnych wydatków.`]);
+  if (elapsed && empty && list.length) insights.push(['leaf', `${empty} ${empty === 1 ? 'dzień' : 'dni'} bez żadnych wydatków.`]);
 
   // wykres dzień po dniu (SVG)
   const W = 340, Hh = 120, bw = W / dim;
@@ -72,27 +72,22 @@ export function renderReport(params) {
   view.innerHTML = `${wtabs('raport')}
     <div class="monthnav"><a class="btn small" href="#raport?m=${addMonth(m, -1)}&s=${scope}">‹</a><b>${monthName(m)}</b><a class="btn small" href="#raport?m=${addMonth(m, 1)}&s=${scope}">›</a></div>
     <div class="pills" data-name="scope"><a class="pill${scope === 'all' ? ' on' : ''}" href="#raport?m=${m}">Wszystkie wydatki</a><a class="pill${scope === 'joint' ? ' on' : ''}" href="#raport?m=${m}&s=joint">Konto wspólne</a></div>
-    <section class="card rhero">
-      <span class="cap">Wydatki</span>
-      <b class="huge">${zl0(total)}</b>
-      <span class="muted">${list.length} ${list.length === 1 ? 'wydatek' : list.length < 5 && list.length > 1 ? 'wydatki' : 'wydatków'}${cur && forecast != null ? ` · prognoza na koniec miesiąca ~${zl0(r2(forecast))}` : ''}</span>
-    </section>
-    <div class="tiles">
-      <section class="card rtile"><span class="cap">Dziennie</span><b>${zl0(r2(avg))}</b><span class="muted small">średnio</span></section>
-      <section class="card rtile"><span class="cap">Bilans konta wspólnego</span><b class="${bilans < 0 ? 'neg' : 'pos'}">${bilans > 0 ? '+' : ''}${zl0(bilans)}</b><span class="muted small">wpłaty ${zl0(deposits)}</span></section>
-    </div>
-    ${insights.length ? `<section class="card insights">${insights.map(([i, t]) => `<div><span>${icon(i)}</span><span>${t}</span></div>`).join('')}</section>` : ''}
-    ${cats.length ? `<h3>Na co poszło</h3>
+    <div class="rtop"><span class="num rv">${zl0(total)}</span>
+      <span class="ml">${list.length} ${list.length === 1 ? 'wydatek' : list.length < 5 && list.length > 1 ? 'wydatki' : 'wydatków'}${cur && forecast != null && total ? `, prognoza na koniec miesiąca ok. ${zl0(r2(forecast))}` : ''}</span></div>
+    <div class="lkv"><div class="kvrow"><span>Średnio dziennie</span><b class="num">${zl0(r2(avg))}</b></div>
+      <div class="kvrow"><span>Bilans konta wspólnego <small class="muted">(wpłaty ${zl0(deposits)})</small></span><b class="num ${bilans < 0 ? 'neg' : 'pos'}">${bilans > 0 ? '+' : ''}${zl0(bilans)}</b></div></div>
+    ${insights.length ? `<section class="insights">${insights.map(([i, t]) => `<div><span>${icon(i)}</span><span>${t}</span></div>`).join('')}</section>` : ''}
+    ${cats.length ? `<h2 class="sh">Na co poszło</h2>
     <div class="stack">${cats.map(c => `<i style="width:${c.p}%;background:${c.color}" title="${esc(c.name)}"></i>`).join('')}</div>
-    <section class="card flush">${cats.map(c => `<div class="catline"><i style="background:${c.color}"></i><span>${esc(c.icon)} ${esc(c.name)} <small class="muted">${Math.round(c.p)}%</small></span><b>${zl0(c.v)}</b>
+    <section class="slist">${cats.map(c => `<div class="catline"><i style="background:${c.color}"></i><span>${esc(c.icon)} ${esc(c.name)} <small class="muted">${Math.round(c.p)}%</small></span><b>${zl0(c.v)}</b>
       <span class="cbar"><i style="width:${c.p}%;background:${c.color}"></i></span></div>`).join('')}</section>` : ''}
-    ${total ? `<h3>Dzień po dniu <small class="muted">· średnio ${zl0(r2(avg))}</small></h3>
-    <section class="card"><svg class="daychart" viewBox="0 0 ${W} ${Hh + 16}">
+    ${total ? `<h2 class="sh">Dzień po dniu</h2>
+    <section><svg class="daychart" viewBox="0 0 ${W} ${Hh + 16}">
       ${bars}
       <line x1="0" x2="${W}" y1="${avgY.toFixed(1)}" y2="${avgY.toFixed(1)}" class="avg"/>
       <text x="2" y="${Hh + 13}">1</text><text x="${W / 2}" y="${Hh + 13}" text-anchor="middle">15</text><text x="${W - 2}" y="${Hh + 13}" text-anchor="end">${dim}</text>
     </svg></section>` : ''}
-    ${people.length && total ? `<h3>Kto płacił</h3><section class="card">
+    ${people.length && total ? `<h2 class="sh">Kto płacił</h2><section class="lkv">
       ${fromJoint ? `<div class="kvrow"><span>Konto wspólne</span><b>${zl0(fromJoint)}</b></div>` : ''}
       ${paid.filter(x => x.v).map(x => `<div class="kvrow"><span>${esc(x.p.name)}</span><b>${zl0(x.v)}</b></div>`).join('')}
     </section>` : ''}

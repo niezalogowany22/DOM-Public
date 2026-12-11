@@ -214,7 +214,7 @@ export function renderRecipeForm(params) {
   view.innerHTML = `
     <form class="card" id="rf" autocomplete="off">
       <h2>${r ? 'Edytuj przepis' : 'Nowy przepis'}</h2>
-      ${r ? '' : `<div class="importrow"><input name="url" type="url" placeholder="Wklej link do przepisu (opcjonalnie)"><button type="button" class="btn" id="imp">Importuj</button></div>
+      ${r ? '' : `<div class="importrow"><input name="url" type="url" placeholder="Link do przepisu" aria-label="Link do przepisu (opcjonalnie)"><button type="button" class="btn" id="imp">Importuj</button></div>
         <p class="hint">Działa z większością stron z przepisami (np. Kwestia Smaku, Ania Gotuje, Przepisy.pl).</p>`}
       <label class="field">Nazwa<input name="title" value="${esc(r?.title || '')}" required></label>
       <div class="row"><label class="field">Porcje<input name="servings" inputmode="numeric" value="${r?.servings || 2}"></label>

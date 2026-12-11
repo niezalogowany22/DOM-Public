@@ -1,7 +1,7 @@
 // Rachunki z Liczników → wydatki, gwarancje, spiżarnia
 import * as db from './db.js';
 import { state } from './db.js';
-import { view, esc, parseNum, go, back, toast, guard, pills, bindPills, picked, icon } from './ui.js';
+import { view, esc, parseNum, go, back, toast, guard, pills, bindPills, picked, icon, sugRow, bindSugRow } from './ui.js';
 import { fmtMoney, fmtDate, today, monthName } from './split.js';
 
 const needSql = () => state.extrasReady ? '' : `<section class="card warn"><b>Brak tabel.</b> Uruchom <code>schema-dodatki.sql</code> w Supabase, potem odśwież.</section>`;
@@ -43,6 +43,7 @@ export function renderLiczBills() {
 }
 
 // ================================================================ GWARANCJE
+export const warrantyEnd = w => until(w);
 const until = w => { const d = new Date(w.bought_on + 'T12:00'); d.setMonth(d.getMonth() + w.months); return d.toLocaleDateString('sv-SE'); };
 const status = w => { const left = daysTo(until(w));
   return left < 0 ? `<span class="badge">wygasła</span>` : left <= 30 ? `<span class="badge wait">kończy się za ${left} dni</span>` : `<span class="badge pos">do ${fmtDate(until(w))} ${until(w).slice(0, 4)}</span>`; };
@@ -55,9 +56,8 @@ export function renderWarranties(params) {
   view.innerHTML = `${needSql()}
     <a class="btn primary big" href="#gwarancja-edytuj">+ Dodaj gwarancję</a>
     <input id="q" type="search" placeholder="Szukaj: pralka, telefon, sklep…" value="${esc(params.q || '')}">
-    <section class="card flush">${list.map(w => `<a class="xrow" href="#gwarancja-edytuj?id=${w.id}"><span class="ic">${icon('shield')}</span>
-      <span class="tt"><b>${esc(w.name)}</b><small>${esc(w.shop || '')}${w.shop ? ' · ' : ''}kupione ${fmtDate(w.bought_on)} ${w.bought_on.slice(0, 4)}${w.receipt_path ? ` · ${icon('receipt', 'ic-svg ic-inline')}` : ''}</small></span>
-      <span class="am">${status(w)}</span></a>`).join('') || '<p class="muted center pad">Brak gwarancji. Dodaj sprzęt z paragonem — przyda się przy reklamacji.</p>'}</section>`;
+    <section class="slist">${list.map(w => `<a class="xrow wrow" href="#gwarancja-edytuj?id=${w.id}"><span class="ic">${icon('shield')}</span>
+      <span class="tt"><b>${esc(w.name)}</b><span class="wstat">${status(w)}</span><small>${esc(w.shop || '')}${w.shop ? ', ' : ''}kupione ${fmtDate(w.bought_on)} ${w.bought_on.slice(0, 4)}${w.receipt_path ? ` ${icon('receipt', 'ic-svg ic-inline')}` : ''}</small></span></a>`).join('') || '<p class="muted center pad">Brak gwarancji. Dodaj sprzęt z paragonem — przyda się przy reklamacji.</p>'}</section>`;
   const qi = view.querySelector('#q');
   qi.onchange = () => go('gwarancje?q=' + encodeURIComponent(qi.value));
 }
@@ -81,7 +81,7 @@ export function renderWarrantyForm(params) {
     <div id="ph"></div>
     <div class="row"><label class="btn">${icon('camera')} Zrób zdjęcie<input type="file" accept="image/*" capture="environment" id="cam" hidden></label>
       <label class="btn">${icon('image')} Z galerii<input type="file" accept="image/*" id="gal" hidden></label></div>
-    <label class="field">Notatka<input name="note" value="${esc(w?.note || '')}" placeholder="nr seryjny, gdzie karta gwarancyjna…"></label>
+    <label class="field">Notatka<input name="note" value="${esc(w?.note || '')}" placeholder="np. nr seryjny"></label>
     <div class="row between">${w ? '<button type="button" class="btn danger" id="del">Usuń</button>' : '<span></span>'}
       <div class="row" style="margin:0"><button type="button" class="btn" id="cancel">Anuluj</button><button class="btn primary">Zapisz</button></div></div>
   </form>`;
@@ -120,18 +120,19 @@ export function renderPantry(tabs) {
     .sort((a, b) => (a.expires || '9999').localeCompare(b.expires || '9999') || a.name.localeCompare(b.name, 'pl'))]);
   view.innerHTML = `${tabs}${needSql()}
     <form class="addrow pantryadd" id="pf" autocomplete="off">
-      <input name="name" placeholder="Dodaj do spiżarni" list="known2">
+      <input name="name" placeholder="Produkt" aria-label="Dodaj produkt do spiżarni">
       <input name="qty" placeholder="ile">
       <select name="place">${PLACES.map(([p]) => `<option>${p}</option>`).join('')}</select>
       <button class="btn primary" aria-label="Dodaj">+</button>
-      <datalist id="known2">${state.known.slice(0, 300).map(k => `<option value="${esc(k.name)}">`).join('')}</datalist>
     </form>
+    ${sugRow('pantrySug', state.known.slice(0, 300).map(k => ({ value: k.name })))}
     ${by.filter(x => x[2].length).map(([pl, ic, items]) => `<section class="card flush"><div class="day">${icon(ic, 'ic-svg ic-inline')} ${pl}</div>
       ${items.map(p => `<div class="pitem" data-id="${p.id}"><a href="#spizarnia-edytuj?id=${p.id}" class="nm">${esc(p.name)}${p.qty ? ` <small>${esc(p.qty)}</small>` : ''}</a>
         ${expBadge(p)}<button class="btn small" data-shop aria-label="Dodaj do listy zakupów">${icon('cart')}</button><button class="btn small" data-del title="Zużyte">✓</button></div>`).join('')}
     </section>`).join('') || '<p class="muted center pad">Spiżarnia jest pusta. Dodawaj ręcznie albo przy „Wyczyść kupione” na liście zakupów.</p>'}
     <p class="hint">${icon('check', 'ic-svg ic-inline')} — zużyte (usuń), ${icon('cart', 'ic-svg ic-inline')} — dopisz do listy zakupów. Lista z menu pomija to, co jest w spiżarni.</p>`;
   const f = view.querySelector('#pf');
+  bindSugRow(view, f.name, 'pantrySug', state.known.slice(0, 300).map(k => ({ value: k.name })), () => f.qty.focus());
   f.onsubmit = e => { e.preventDefault(); const name = f.name.value.trim(); if (!name) return;
     guard(async () => { await db.savePantry({ name, qty: f.qty.value.trim(), place: f.place.value }); }); };
   view.querySelectorAll('.pitem').forEach(el => {

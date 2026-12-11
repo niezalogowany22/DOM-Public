@@ -6,7 +6,7 @@ import { newBillsCount } from './dodatki.js';
 import { r2, fmtMoney, today, monthKey, monthName, addMonth, inGroupCur, fmtDate } from './split.js';
 
 const needSql = () => state.budgetReady ? '' : `<section class="card warn"><b>Brak tabel budżetu.</b> Uruchom <code>schema-budzet.sql</code> w Supabase, potem odśwież.</section>`;
-export const wtabs = a => `<div class="subnav"><a href="#wydatki" class="${a === 'lista' ? 'on' : ''}">Lista</a><a href="#budzet" class="${a === 'budzet' ? 'on' : ''}">Budżet</a><a href="#raport" class="${a === 'raport' ? 'on' : ''}">Raport</a><a href="#cykliczne" class="${a === 'cykl' ? 'on' : ''}">Cykliczne</a></div>`;
+export const wtabs = a => `<div class="subnav"><a href="#wydatki" class="${a === 'lista' || a === 'budzet' ? 'on' : ''}">Miesiąc</a><a href="#cykliczne" class="${a === 'cykl' ? 'on' : ''}">Stałe opłaty</a><a href="#raport" class="${a === 'raport' ? 'on' : ''}">Raport</a></div>`;
 
 // ------------------------------------------------------------- cykliczne: terminy
 const daysIn = m => { const [y, mo] = m.split('-').map(Number); return new Date(y, mo, 0).getDate(); };
@@ -137,7 +137,7 @@ export function renderBudget(params) {
       <div class="kvrow"><span>Stałe opłaty jeszcze przed wami</span><b>${fmtMoney(b.upcomingSum)}</b></div>
       ${b.upcoming.map((u, i) => `<div class="upc"><span>${esc(u.title)} · ${fmtDate(u.date)}</span><span>${fmtMoney(u.amount)}</span>
         <span class="upc-act">${u.match ? `<button class="btn small primary" data-link="${i}">To już jest: ${esc(u.match.title || 'wydatek')} ${fmtMoney(inGroupCur(u.match))}</button>` : ''}
-        <button class="btn small" data-paid="${i}">Zapłacone</button></span></div>`).join('')}
+        <button class="btn small" data-paid="${i}">Opłać</button></span></div>`).join('')}
       <div class="kvrow total"><span>Prognoza na koniec miesiąca</span><b class="${b.limit != null && b.forecast > b.limit ? 'neg' : 'pos'}">${fmtMoney(b.forecast)}</b></div>
       ${b.limit != null ? `<p class="hint">${b.forecast > b.limit ? `W tym tempie limit zostanie przekroczony o ${fmtMoney(b.forecast - b.limit)}.` : `W tym tempie zostanie ok. ${fmtMoney(b.limit - b.forecast)} z limitu.`}
         ${b.elapsed <= 7 && b.avgPrev != null ? ' Na początku miesiąca prognoza uwzględnia średnią z poprzednich miesięcy.' : ''}</p>` : ''}
@@ -206,11 +206,13 @@ export function renderRecurringList() {
   view.innerHTML = `${wtabs('cykl')}${needSql()}
     <a class="btn primary big" href="#cykliczny-edytuj">+ Nowy wydatek cykliczny</a>
     ${list.length ? `<p class="hint">Średnio ${fmtMoney(monthly)} miesięcznie.</p>` : ''}
-    <section class="card flush">${list.map(r => { const c = db.category(r.category_id); const d = dueIn(r, m);
-      return `<a class="xrow${r.active ? '' : ' off'}" href="#cykliczny-edytuj?id=${r.id}"><span class="ic">${c?.icon ? esc(c.icon) : icon('repeat')}</span>
-        <span class="tt"><b>${esc(r.title)}</b><small>${r.day_of_month}. dnia · ${every(r)} · ${r.source === 'joint' ? 'konto wspólne' : esc(db.personName(r.paid_by))} · ${r.auto ? 'dodaje się sam' : 'przypomnienie'}${!r.active ? ' · wstrzymany' : ''}</small></span>
-        <span class="am">${fmtMoney(Number(r.amount))}${d ? `<small>${paid(r, m) ? icon('check', 'ic-svg ic-inline') + ' ' : ''}${fmtDate(d)}</small>` : ''}</span></a>`; }).join('')
+    <section class="slist">${list.map((r, i) => { const c = db.category(r.category_id); const d = dueIn(r, m); const done = d && paid(r, m);
+      const act = !r.active || !d ? '' : done ? '<span class="paidtag">Opłacone</span>' : r.auto ? `<small class="muted">${fmtDate(d)}</small>` : `<button type="button" class="btn small${d < today() ? ' primary' : ''}" data-pay="${i}">Opłać</button>`;
+      return `<div class="recrow${r.active ? '' : ' off'}"><a class="xrow" href="#cykliczny-edytuj?id=${r.id}"><span class="ic">${c?.icon ? esc(c.icon) : icon('repeat')}</span>
+        <span class="tt"><b>${esc(r.title)} <span class="num amt">${fmtMoney(Number(r.amount))}</span></b><small>${r.day_of_month}. dnia, ${every(r)}, ${r.source === 'joint' ? 'konto wspólne' : esc(db.personName(r.paid_by))}${r.auto ? ', dodaje się sam' : ''}${!r.active ? ', wstrzymany' : ''}</small></span></a>
+        ${act}</div>`; }).join('')
       || '<p class="muted center pad">Brak. Dodaj np. czynsz, internet, abonamenty, ubezpieczenie.</p>'}</section>`;
+  view.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => { const r = list[+b.dataset.pay]; const d = dueIn(r, m); payReminder({ r, period: m, date: d, overdue: d < today() }); });
 }
 
 export function renderRecurringForm(params) {
@@ -262,16 +264,16 @@ export function remindersCard() {
   return `<section class="card">
     <h2>Do zapłacenia</h2>
     ${due.map((x, i) => `<div class="settle"><span><b>${esc(x.r.title)}</b><br><small class="${x.overdue ? 'neg' : 'muted'}">${x.overdue ? 'po terminie · ' : ''}${fmtDate(x.date)}</small></span>
-      <b>${fmtMoney(Number(x.r.amount))}</b><button class="btn small primary" data-pay="${i}">Zapłacone</button></div>`).join('')}
+      <b>${fmtMoney(Number(x.r.amount))}</b><button class="btn small primary" data-pay="${i}">Opłać</button></div>`).join('')}
   </section>`;
 }
-export function bindReminders() {
-  const due = dueReminders();
-  view.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => {
-    const x = due[+b.dataset.pay];
+export function payReminder(x) {
     const v = prompt(`Kwota za „${x.r.title}” (zł):`, String(x.r.amount).replace('.', ','));
     if (v == null) return;
     const amount = parseNum(v); if (!(amount >= 0)) return toast('Nieprawidłowa kwota', true);
     guard(async () => { await db.payRecurring(x.r, x.period, x.date > today() ? today() : x.date, amount); await db.refresh(); toast('Zapisano'); });
-  });
+}
+export function bindReminders() {
+  const due = dueReminders();
+  view.querySelectorAll('[data-pay]').forEach(b => b.onclick = () => payReminder(due[+b.dataset.pay]));
 }

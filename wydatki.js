@@ -1,8 +1,9 @@
 // Wydatki: lista miesiąca, formularz (podział, paragon), rozliczenie grupy
 import * as db from './db.js';
 import { state } from './db.js';
-import { view, esc, parseNum, go, back, toast, guard, signCls, pills, bindPills, picked, icon } from './ui.js';
-import { wtabs, budgetCard } from './budzet.js';
+import { view, esc, parseNum, go, back, toast, guard, signCls, pills, bindPills, picked, icon, sugRow, bindSugRow } from './ui.js';
+import { keypadHTML, bindKeypad, fmtAmountText } from './keypad.js';
+import { wtabs, budgetMonth, jointBalance } from './budzet.js';
 import { r2, fmtMoney, fmtDate, fmtDateLong, today, monthKey, monthName, addMonth, inGroupCur, owedBy,
          balances, settle, totalSpent } from './split.js';
 
@@ -51,38 +52,57 @@ export function balanceCard(g, title = 'Saldo') {
   </section>`;
 }
 
-// ------------------------------------------------------------- lista miesiąca
+// ------------------------------------------------------------- Wydatki → Miesiąc
+let showAllCats = false;
 export function renderExpenses(params) {
   const g = db.homeGroup();
   if (!g) { view.innerHTML = '<p class="muted center">Ładowanie…</p>'; return; }
   const m = params.m || monthKey(today());
+  const cur = m === monthKey(today());
   const withTrips = params.t === '1';
+  const catF = params.c ?? null;
   const tripIds = new Set(state.groups.filter(x => x.kind === 'trip' && x.currency === 'PLN').map(x => x.id));
   const inMonth = state.expenses.filter(e => monthKey(e.spent_on) === m && (e.group_id === g.id || (withTrips && tripIds.has(e.group_id))));
   const spend = inMonth.filter(e => e.kind !== 'transfer');
   const total = totalSpent(spend);
-  const joint = r2(spend.filter(e => e.source === 'joint').reduce((a, e) => a + inGroupCur(e), 0));
   const byCat = {};
   for (const e of spend) byCat[e.category_id || ''] = (byCat[e.category_id || ''] || 0) + inGroupCur(e);
   const cats = Object.entries(byCat).sort((a, b) => b[1] - a[1]);
   const max = cats[0]?.[1] || 1;
-  const q = (mm, t = withTrips) => `#wydatki?m=${mm}${t ? '&t=1' : ''}`;
+  const q = (mm, t = withTrips, c = null) => `#wydatki?m=${mm}${t ? '&t=1' : ''}${c != null ? '&c=' + encodeURIComponent(c) : ''}`;
+
+  // ile zostało (budżet konta wspólnego) albo ile wydano
+  const b = state.budgetReady && state.budget?.monthly_limit != null ? budgetMonth(m) : null;
+  let money, forecast = '';
+  if (b && b.limit != null) {
+    const pct = Math.min(100, Math.max(0, b.spent / b.limit * 100));
+    money = `<span class="mv num">${fmtMoney(cur ? b.left : b.spent)}</span><span class="ml">${cur ? `zostało z ${fmtMoney(b.limit)} na koncie wspólnym` : `wydane z konta wspólnego, limit ${fmtMoney(b.limit)}`}</span>
+      <span class="mbar" role="img" aria-label="Wykorzystano ${Math.round(pct)}% limitu"><i style="width:${pct}%"></i></span>`;
+    if (cur) { const end = r2(b.limit - b.forecast); forecast = end >= 0 ? `do końca miesiąca zostanie ok. ${fmtMoney(Math.round(end))}` : `do końca miesiąca zabraknie ok. ${fmtMoney(Math.round(-end))}`; }
+  } else money = `<span class="mv num">${fmtMoney(total)}</span><span class="ml">wydane razem</span>`;
+  const tr = settle(balances(db.peopleOf(g.id), db.expensesOf(g.id)));
+  const list = catF == null ? inMonth : inMonth.filter(e => e.kind !== 'transfer' && (e.category_id || '') === catF);
+  const fc = catF != null ? db.category(catF) : null;
 
   view.innerHTML = `${wtabs('lista')}
-    <a class="searchbar" href="#szukaj">${icon('search')}<span>Szukaj wydatków</span></a>
     <a class="fab" href="#wydatek?g=${g.id}" aria-label="Dodaj wydatek">${icon('plus')}<span>Wydatek</span></a>
-    ${m === monthKey(today()) ? budgetCard() : ''}
-    <div class="monthnav"><a class="btn small" href="${q(addMonth(m, -1))}">‹</a><b>${monthName(m)}</b><a class="btn small" href="${q(addMonth(m, 1))}">›</a></div>
-    <section class="card">
-      <div class="row between"><span class="muted">Razem</span><b class="big">${fmtMoney(total)}</b></div>
-      <div class="row between small"><span class="muted">w tym z konta wspólnego</span><span>${fmtMoney(joint)}</span></div>
-      ${cats.length ? `<div class="bars">${cats.map(([id, v]) => { const c = db.category(id);
-        return `<div class="bar"><span>${esc(c?.icon || '•')} ${esc(c?.name || 'Bez kategorii')}</span><b>${fmtMoney(v)}</b><i style="width:${Math.max(2, v / max * 100)}%"></i></div>`; }).join('')}</div>` : ''}
-      <label class="check small"><input type="checkbox" id="wt" ${withTrips ? 'checked' : ''}> uwzględnij wyjazdy (w zł)</label>
-    </section>
-    ${balanceCard(g, 'Saldo między wami')}
-    <section class="card flush">${groupedList(inMonth, g)}</section>`;
+    <div class="monthnav"><a class="btn small" href="${q(addMonth(m, -1))}" aria-label="Poprzedni miesiąc">‹</a><b>${monthName(m)}</b><a class="btn small" href="${q(addMonth(m, 1))}" aria-label="Następny miesiąc">›</a></div>
+    <a class="money mleft" href="#budzet${cur ? '' : '?m=' + m}">${money}</a>
+    ${forecast ? `<p class="forecast${forecast.includes('zabraknie') ? ' neg' : ''}">${forecast}</p>` : ''}
+    ${cats.length ? `<h2 class="sh">Na co</h2><div class="nacol${showAllCats ? ' all' : ''}">${cats.map(([id, v], i) => { const c = db.category(id);
+      return `<a class="cbar${i >= 3 ? ' extra' : ''}${catF === id ? ' on' : ''}" href="${catF === id ? q(m) : q(m, withTrips, id)}" data-name="${esc(c?.name || 'Bez kategorii')}">
+        <span class="cn">${esc(c?.icon || '•')} ${esc(c?.name || 'Bez kategorii')}</span><span class="num cv">${fmtMoney(v)}</span><i><b style="width:${Math.max(2, v / max * 100)}%"></b></i></a>`; }).join('')}
+      ${cats.length > 3 && !showAllCats ? `<button type="button" class="linkbtn" id="catMoreBars">Pokaż ${cats.length - 3} pozostałe</button>` : ''}</div>` : ''}
+    <label class="check small"><input type="checkbox" id="wt" ${withTrips ? 'checked' : ''}> uwzględnij wyjazdy (w zł)</label>
+    <div class="jointrow"><span class="tt"><b>Konto wspólne</b><small>${state.budget ? `stan wg aplikacji <span class="num">${fmtMoney(jointBalance())}</span>` : 'ustaw stan i limit w budżecie'}</small></span>
+      <a class="btn small" href="#wplata">${icon('plus')} Wpłata</a><a class="btn small" href="#import">Import z banku</a><a class="btn small" href="#budzet">Budżet i limit</a></div>
+    <div class="saldo"><span><span class="sl">Saldo</span>${tr.length ? tr.map(t => `<span class="st">${esc(db.personName(t.from))} → ${esc(db.personName(t.to))} <b class="num">${fmtMoney(t.amount, g.currency)}</b></span>`).join('') : '<span class="st">Wszyscy rozliczeni</span>'}</span>
+      <a class="btn small" href="#rozlicz?g=${g.id}">Rozlicz</a></div>
+    ${fc || catF === '' ? `<p class="catfilter">Tylko: ${esc(fc ? fc.icon + ' ' + fc.name : 'Bez kategorii')} <a class="btn small" href="${q(m)}">Pokaż wszystkie</a></p>` : ''}
+    <section class="slist explist">${groupedList(list, g)}</section>
+    <a class="btn allexp" href="#szukaj">${icon('search')} Wszystkie wydatki</a>`;
   view.querySelector('#wt').onchange = e => go(q(m, e.target.checked).slice(1));
+  view.querySelector('#catMoreBars')?.addEventListener('click', () => { showAllCats = true; view.querySelector('.nacol').classList.add('all'); view.querySelector('#catMoreBars').remove(); });
 }
 
 // ------------------------------------------------------------- podpowiedzi sklepów
@@ -117,27 +137,37 @@ export function renderExpenseForm(params) {
   const cur0 = e?.currency || g.currency;
   let receiptFile = null, removeReceipt = false;
   const hints = shopHints(g.id);
+  const sugItems = hints.map(h => ({ value: h.title, label: `${esc(db.category(h.cat)?.icon || '')} ${esc(h.title)}` }));
   let catTouched = !!(e?.category_id || params.cat), payerTouched = !!e;
 
+  // kategorie: 3 najczęstsze na wierzchu, reszta po „Więcej”
+  const since = new Date(Date.now() - 365 * 864e5).toLocaleDateString('sv-SE');
+  const use = new Map();
+  for (const x of state.expenses) if (x.group_id === g.id && x.category_id && x.spent_on >= since) use.set(x.category_id, (use.get(x.category_id) || 0) + 1);
+  const topCats = [...state.categories].sort((a, b) => (use.get(b.id) || 0) - (use.get(a.id) || 0)).slice(0, 3).map(c => c.id);
+  const amt0 = e ? String(e.amount).replace('.', ',') : '';
+
   view.innerHTML = `
-    <form class="card" id="xf" autocomplete="off">
-      <div class="row between"><h2>${e ? 'Edytuj wydatek' : 'Nowy wydatek'}</h2><span class="muted small">${esc(g.kind === 'trip' ? g.name : '')}</span></div>
-      <div class="amountrow">
-        <input name="amount" inputmode="decimal" placeholder="0,00" value="${e ? String(e.amount).replace('.', ',') : ''}" required>
-        ${isHome && cur0 === 'PLN' ? '<span class="cur">zł</span>' : `<select name="currency">${[...new Set([g.currency, cur0, ...CURRENCIES])].map(c => `<option ${c === cur0 ? 'selected' : ''}>${c}</option>`).join('')}</select>`}
+    <form id="xf" class="xform" autocomplete="off">
+      ${g.kind === 'trip' ? `<p class="muted small" style="margin:0">${esc(g.name)}</p>` : ''}
+      <div class="amt-row">
+        <div class="amt-big" tabindex="0" role="textbox" aria-label="Kwota" aria-readonly="false" aria-live="polite"><span class="v num">${esc(amt0)}</span><span class="caret" aria-hidden="true"></span></div>
+        ${isHome && cur0 === 'PLN' ? '<span class="cur num">zł</span>' : `<select name="currency" aria-label="Waluta">${[...new Set([g.currency, cur0, ...CURRENCIES])].map(c => `<option ${c === cur0 ? 'selected' : ''}>${c}</option>`).join('')}</select>`}
+        <input type="hidden" name="amount" value="${esc(amt0)}">
       </div>
       <div class="row" id="rateRow" hidden>
         <label class="field">Kurs → ${g.currency}<input name="rate" inputmode="decimal" value="${e && e.currency !== g.currency ? String(e.rate).replace('.', ',') : ''}"></label>
         <button type="button" class="btn small" id="nbp">Kurs NBP</button>
       </div>
-      <label class="field">Sklep / opis<input name="title" value="${esc(e?.title || params.title || '')}" placeholder="Biedronka" list="shopHints" autocomplete="off"></label>
-      <datalist id="shopHints">${hints.slice(0, 80).map(h => `<option value="${esc(h.title)}">`).join('')}</datalist>
-      ${!e && hints.length ? `<div class="pills quick">${hints.filter(h => h.n).slice(0, 6).map((h, i) => `<button type="button" class="pill" data-hint="${i}">${esc(db.category(h.cat)?.icon || '')} ${esc(h.title)}</button>`).join('')}</div>` : ''}
-      <label class="field">Data<input type="date" name="spent_on" value="${e?.spent_on || today()}" required></label>
+      <label class="field">Gdzie<input name="title" value="${esc(e?.title || params.title || '')}" placeholder="sklep albo opis" autocomplete="off"></label>
+      ${sugRow('shopSug', e ? [] : sugItems)}
 
       <div class="field">Kategoria</div>
-      ${pills('cat', state.categories.map(c => [c.id, `${esc(c.icon)} ${esc(c.name)}`]), e?.category_id || params.cat || null)}
+      <div class="catbox">${pills('cat', state.categories.map(c => [c.id, `${esc(c.icon)} ${esc(c.name)}`]), e?.category_id || params.cat || null)}
+        ${state.categories.length > 3 ? '<button type="button" class="pill more" id="catMore">Więcej</button>' : ''}</div>
 
+      <details class="more"${e ? ' open' : ''}><summary>Więcej szczegółów</summary>
+      <label class="field">Data<input type="date" name="spent_on" value="${e?.spent_on || today()}" required></label>
       <div class="field">Zapłacone przez</div>
       ${pills('payer', [...(isHome ? [['joint', 'Konto wspólne']] : []), ...people.map(p => [p.id, esc(p.name)])], payer0)}
 
@@ -164,14 +194,26 @@ export function renderExpenseForm(params) {
         ${state.recurring.map(r => `<option value="${r.id}" ${e?.recurring_id === r.id ? 'selected' : ''}>${esc(r.title)} (${String(r.amount).replace('.', ',')} zł)</option>`).join('')}</select></label>
         <p class="hint">Zaznacz, jeśli ten wydatek to np. czynsz czy internet — wtedy liczy się jako zapłacona stała opłata.</p>` : ''}
       ${e ? `<a class="btn" href="#gwarancja-edytuj?exp=${e.id}">${icon('shield')} Dodaj gwarancję do tego zakupu</a>` : ''}
-      <div class="row between">
-        ${e ? '<button type="button" class="btn danger" id="del">Usuń</button>' : '<span></span>'}
-        <div class="row" style="margin:0"><button type="button" class="btn" id="cancel">Anuluj</button><button class="btn primary">Zapisz</button></div>
-      </div>
+      ${e ? '<button type="button" class="btn danger" id="del">Usuń wydatek</button>' : ''}
+      </details>
+      <div class="kpbar">${keypadHTML()}<button type="submit" class="btn primary save">Zapisz</button></div>
     </form>`;
 
+  document.querySelector('header h1').textContent = e ? 'Edytuj wydatek' : 'Nowy wydatek';
   const f = view.querySelector('#xf');
   const amount = () => parseNum(f.amount.value) || 0;
+  // kategorie poza 3 najczęstszymi schowane do „Więcej” (wybrana zawsze widoczna)
+  f.querySelectorAll('.pills[data-name="cat"] .pill').forEach(p => { if (!topCats.includes(p.dataset.v)) p.classList.add('extra'); });
+  f.querySelector('#catMore')?.addEventListener('click', ev => { f.querySelector('.catbox').classList.add('all'); ev.target.remove(); });
+  // kwota: własna klawiatura
+  const big = f.querySelector('.amt-big .v'), save = f.querySelector('button.save');
+  const setAmount = t => {
+    f.amount.value = t; big.textContent = t;
+    save.textContent = t ? `Zapisz ${cur() === 'PLN' ? fmtAmountText(t) : fmtAmountText(t).replace('zł', cur())}` : 'Zapisz'; save.disabled = !t;
+    update();
+  };
+  const unbindKp = bindKeypad(f, () => f.amount.value, setAmount);
+  addEventListener('hashchange', unbindKp, { once: true });
   const cur = () => f.currency?.value || 'PLN';
 
   function update() {
@@ -227,11 +269,7 @@ export function renderExpenseForm(params) {
     update();
   };
   f.title.addEventListener('change', () => applyHint(hints.find(h => h.title.toLowerCase() === f.title.value.trim().toLowerCase()), true));
-  f.querySelectorAll('[data-hint]').forEach(b => b.onclick = () => {
-    const h = hints.filter(x => x.n).slice(0, 6)[+b.dataset.hint];
-    f.title.value = h.title; applyHint(h, true);
-    f.querySelectorAll('[data-hint]').forEach(x => x.classList.toggle('on', x === b));
-  });
+  bindSugRow(f, f.title, 'shopSug', sugItems, v => applyHint(hints.find(h => h.title === v), true));
   bindPills(f, (name, v) => {
     if (name === 'cat') catTouched = true;
     if (name === 'payer') payerTouched = true;
@@ -245,16 +283,14 @@ export function renderExpenseForm(params) {
   });
   f.addEventListener('input', update);
   f.addEventListener('change', update);
-  if (f.currency) f.currency.onchange = () => { f.rate.value = ''; update(); };
+  if (f.currency) f.currency.onchange = () => { f.rate.value = ''; setAmount(f.amount.value); };
   view.querySelector('#nbp').onclick = () => guard(async () => {
     const [a, b] = await Promise.all([db.nbpRate(cur(), f.spent_on.value), db.nbpRate(g.currency, f.spent_on.value)]);
     f.rate.value = String(Math.round(a / b * 10000) / 10000).replace('.', ',');
     toast(`1 ${cur()} = ${f.rate.value} ${g.currency}`);
   });
-  view.querySelector('#cancel').onclick = () => back('wydatki');
   view.querySelector('#del')?.addEventListener('click', () => confirm('Usunąć wydatek?') && guard(async () => { await db.deleteExpense(e); toast('Usunięto'); back('wydatki'); }));
-  update();
-  if (!e) f.amount.focus();
+  setAmount(amt0);
 
   f.onsubmit = ev => {
     ev.preventDefault();
@@ -315,7 +351,7 @@ export function renderSettle(params) {
     <section class="card">
       <h2>Jak się rozliczyć</h2>
       ${tr.length ? tr.map((t, i) => `<div class="settle"><span><b>${esc(db.personName(t.from))}</b> oddaje <b>${esc(db.personName(t.to))}</b></span>
-        <b>${fmtMoney(t.amount, g.currency)}</b><button class="btn small primary" data-i="${i}">Zapłacone</button></div>`).join('')
+        <b>${fmtMoney(t.amount, g.currency)}</b><button class="btn small primary" data-i="${i}">Zapisz zwrot</button></div>`).join('')
         : '<p class="muted">Wszyscy rozliczeni.</p>'}
     </section>
     ${transfers.length ? `<section class="card flush"><div class="day">Historia zwrotów</div>${transfers.map(e => expenseRow(e, g)).join('')}</section>` : ''}`;

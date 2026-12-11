@@ -6,7 +6,7 @@ export const parseNum = s => { const t = String(s ?? '').trim().replace(/\s/g, '
 // Trzy poziomy: Start (d=0) → sekcja (d=1: zakładki dolnego paska i ich podzakładki, moduły) → szczegóły (d≥2: formularze, podglądy).
 // Przełączanie zakładek PODMIENIA bieżący wpis zamiast dokładać nowy, więc „Wstecz” prowadzi:
 // szczegół → sekcja → Start → wyjście z aplikacji, niezależnie od tego, ile zakładek odwiedzono.
-const SECTIONS = new Set(['wydatki', 'budzet', 'raport', 'cykliczne', 'zakupy', 'spizarnia', 'karty', 'menu', 'przepisy', 'kuchnia', 'wiecej',
+const SECTIONS = new Set(['wydatki', 'budzet', 'raport', 'cykliczne', 'zakupy', 'spizarnia', 'karty', 'kaucja', 'menu', 'przepisy', 'kuchnia', 'wiecej', 'rosliny',
   'wyjazdy', 'gwarancje', 'grafik', 'l-start', 'l-odczyty', 'l-koszty', 'l-wykresy', 'l-wydatki', 'l-rachunki', 'l-rozliczenia', 'l-wiecej']);
 const nameOf = h => (String(h).replace(/^#/, '') || 'start').split('?')[0];
 const levelOf = h => { const n = nameOf(h); return n === 'start' ? 0 : SECTIONS.has(n) ? 1 : 2; };
@@ -55,11 +55,19 @@ export function initHistory(render) {
   });
 }
 
-export function toast(msg, err = false) {
+export function toast(msg, err = false, action = null) {
   const t = document.getElementById('toast');
   t.setAttribute('role', err ? 'alert' : 'status');
-  t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '');
-  clearTimeout(t._h); t._h = setTimeout(() => t.className = 'toast', err ? 5000 : 2500);
+  t.textContent = msg; t.className = 'toast show' + (err ? ' err' : '') + (action ? ' has-act' : '');
+  clearTimeout(t._h);
+  const hide = () => { t.className = 'toast'; };
+  if (action) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'act'; b.textContent = action.label;
+    b.onclick = () => { b.onclick = null; b.remove(); clearTimeout(t._h); hide(); action.fn(); };
+    t.append(b);
+  }
+  t._h = setTimeout(hide, err || action ? 5000 : 2500);
 }
 export async function guard(fn) {
   // przycisk, który uruchomił akcję, pokazuje „pracuję…” i nie przyjmuje kolejnych kliknięć
@@ -85,10 +93,49 @@ export function bindPills(root, onPick) {
 }
 export const picked = (root, name) => root.querySelector(`.pills[data-name="${name}"] .pill.on`)?.dataset.v ?? null;
 
+// Rząd podpowiedzi pod polem (zamiast <datalist>, który rozwijał się na formularz)
+const fold = s => String(s || '').toLowerCase().replace(/ł/g, 'l').normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const sugButtons = (items, max) => items.slice(0, max).map(x => `<button type="button" class="sug" data-v="${esc(x.value)}">${x.label ? x.label : esc(x.value)}</button>`).join('');
+export const sugRow = (id, items, max = 8) =>
+  `<div class="sugrow" id="${esc(id)}" role="group" aria-label="Podpowiedzi"${items.length ? '' : ' hidden'}>${sugButtons(items, max)}</div>`;
+export function bindSugRow(root, input, rowId, all, onPick) {
+  const row = root.querySelector('#' + rowId);
+  if (!row || !input) return;
+  const draw = () => {
+    const q = fold(input.value.trim());
+    const list = q ? all.filter(x => fold(x.value).split(/[\s\-—–,./]+/).some(w => w.startsWith(q)) || fold(x.value).startsWith(q)) : all;
+    row.innerHTML = sugButtons(list, 8);
+    row.hidden = !list.length || (list.length === 1 && fold(list[0].value) === q);
+  };
+  input.addEventListener('input', draw);
+  row.addEventListener('click', e => {
+    const b = e.target.closest('.sug'); if (!b) return;
+    input.value = b.dataset.v;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    onPick?.(b.dataset.v);
+  });
+}
+
 // Przyciski z samym symbolem dostają czytelną nazwę dla czytników ekranu
 const GLYPH = { '‹': 'Poprzedni', '›': 'Następny', '+': 'Dodaj', '✕': 'Usuń', '⟳': 'Odśwież z kalendarza', '🔍': 'Szukaj', '⚙': 'Ustawienia',
   '↑': 'Przesuń wyżej', '↓': 'Przesuń niżej', '✓': 'Zużyte', '🛒': 'Dodaj do listy zakupów', '✎': 'Edytuj', '−': 'Mniej', '★': 'Ulubiony', '☆': 'Ulubiony' };
+const FIELD_NAMES = { amount: 'Kwota', qty: 'Ilość', unit: 'Jednostka', place: 'Miejsce', currency: 'Waluta', color: 'Kolor', icon: 'Ikona (emoji)',
+  short: 'Skrót', name_: 'Nazwa', url: 'Adres', key: 'Klucz API', dn: 'Twoje imię', q: 'Szukaj' };
+function nameFields(root) {
+  root.querySelectorAll('input:not([type=hidden]), select, textarea').forEach(el => {
+    if (el.labels?.length || el.hasAttribute('aria-label') || el.hasAttribute('aria-labelledby')) return;
+    if (el.type === 'file') return el.setAttribute('aria-label', 'Wybierz plik');
+    const own = FIELD_NAMES[el.name];
+    // tekst w tym samym rzędzie (np. nazwa licznika obok pola odczytu)
+    const row = el.closest('.kvrow, .row, .lrow, .field, .catrow, .gr-catrow, .amountrow, .addrow, .pitem');
+    const near = row ? [...row.childNodes].filter(n => n.nodeType === 3 || (n.nodeType === 1 && !n.matches('input, select, textarea, button, datalist')))
+      .map(n => n.textContent).join(' ').replace(/\s+/g, ' ').trim() : '';
+    const label = own || (near && near.length <= 40 ? near : '') || el.placeholder || el.name;
+    if (label) el.setAttribute('aria-label', label);
+  });
+}
 export function a11yPass(root = document) {
+  nameFields(root);
   root.querySelectorAll('a, button').forEach(el => {
     const t = el.textContent.trim();
     if (!el.children.length && GLYPH_ICON[t]) {
@@ -110,6 +157,7 @@ export function a11yPass(root = document) {
 
 // Ikony (SVG, obrys) — jedna rodzina dla elementów nawigacyjnych
 const ICONS = {
+  kitchen: '<path d="M7 3v8"/><path d="M5 3v5a2 2 0 0 0 4 0V3"/><path d="M7 11v10"/><path d="M17 3c-2 2-2.5 5-2 8h3V3z"/><path d="M17 11v10"/>',
   meter: '<rect x="4" y="3" width="16" height="18" rx="2"/><rect x="7" y="6" width="10" height="5" rx="1"/><path d="M8 15h.01M12 15h.01M16 15h.01M8 18h8"/>',
   calendar: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>',
   plane: '<path d="M10.5 13.5L3 11l1.5-1.5 7 1 4-4c1-1 2.5-1.5 3.5-.5s.5 2.5-.5 3.5l-4 4 1 7L14 22l-2.5-7.5"/>',
@@ -151,6 +199,14 @@ const ICONS = {
   snow: '<path d="M12 2v20M4.9 7l14.2 10M19.1 7L4.9 17"/>',
   download: '<path d="M12 4v11M7 10l5 5 5-5M5 20h14"/>',
   upload: '<path d="M12 20V9M7 14l5-5 5 5M5 4h14"/>',
+  recycle: '<path d="M7 19H4.5a1.5 1.5 0 0 1-1.3-2.3L5.5 13"/><path d="M11 19h8.5a1.5 1.5 0 0 0 1.3-2.3l-1.6-2.7"/><path d="M14 16l-3 3 3 3"/><path d="M8.5 13.5L5.5 13 4 16"/><path d="M9.2 7.5l1.5-2.7a1.5 1.5 0 0 1 2.6 0l3.7 6.2"/><path d="M13.5 11.5l3.5-.5 1-3.5"/>',
+  drop: '<path d="M12 3c-3.5 4.5-6 7.6-6 11a6 6 0 0 0 12 0c0-3.4-2.5-6.5-6-11z"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
+  humid: '<path d="M7 16a4 4 0 0 1-1-7.9A5 5 0 0 1 15.6 7 4.5 4.5 0 0 1 18 15.7"/><path d="M8 19v1M12 18v2M16 19v1"/>',
+  temp: '<path d="M10 14V5a2 2 0 0 1 4 0v9a4 4 0 1 1-4 0z"/><path d="M12 11v5"/>',
+  paw: '<circle cx="7" cy="10" r="1.6"/><circle cx="11" cy="6.5" r="1.6"/><circle cx="15.5" cy="7.5" r="1.6"/><circle cx="18" cy="11.5" r="1.6"/><path d="M8.5 17c0-2.5 2-5 4-5s4.5 2.5 4.5 5c0 1.5-1.5 2.5-4 1.8-2.5.7-4.5-.3-4.5-1.8z"/>',
+  globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>',
+  history: '<path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/>',
   fridge: '<rect x="5" y="2" width="14" height="20" rx="2"/><path d="M5 10h14M9 5v2M9 13v3"/>',
   spray: '<path d="M8 10h6v11H8z"/><path d="M9 10V6h4v4M13 6h3l2-2M17 7.5h1.5M17 10l1.5 1"/>',
   bowl: '<path d="M3 11h18a9 9 0 0 1-18 0z"/><path d="M8 7c0-2 2-2 2-4M13 7c0-2 2-2 2-4"/>',

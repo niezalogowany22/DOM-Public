@@ -1,8 +1,10 @@
 // Lista zakupów (wspólna, offline) i karty lojalnościowe
 import * as db from './db.js';
 import { state } from './db.js';
-import { view, esc, go, back, toast, guard, icon } from './ui.js';
+import { view, esc, go, back, toast, guard, icon, sugRow, bindSugRow } from './ui.js';
 import { renderPantry, boughtToPantry } from './dodatki.js';
+import { FORMATS, guessFormat, normalizeCode, drawCode } from './kody.js';
+export { FORMATS, guessFormat, drawCode };
 
 // ------------------------------------------------------------- działy sklepu
 export const AISLES = [
@@ -32,13 +34,45 @@ let draft = { name: '', qty: '', unit: 'szt', focus: false };
 const UNITS = ['szt', 'kg', 'g', 'l', 'ml', 'opak'];
 const splitQty = q => { const m = String(q || '').match(/^\s*([\d.,/½¼¾]+)\s*(.*)$/); return m ? { n: m[1], u: m[2].trim() } : { n: '', u: String(q || '').trim() }; };
 const unitSelect = (name, v) => `<select name="${name}" class="unit">${[...new Set([...UNITS, ...(v && !UNITS.includes(v) ? [v] : [])])].map(u => `<option ${u === v ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select>`;
+// „mleko 2 l”, „2l mleko”, „jajka 10”, „woda 6x” → { name, qty }; liczba sklejona z literami („7up”) zostaje nazwą
+const UNIT_RE = '(szt|kg|g|l|ml|opak|x|×)';
+export function parseShopText(s) {
+  const t = String(s || '').trim().replace(/\s+/g, ' ');
+  const unit = u => !u || /^(x|×)$/i.test(u) ? 'szt' : u.toLowerCase();
+  const num = n => n.replace('.', ',');
+  let m = new RegExp(`^(.*\\S)\\s+(\\d+(?:[.,]\\d+)?)\\s*${UNIT_RE}?\\.?$`, 'i').exec(t);
+  if (m) return { name: m[1], qty: `${num(m[2])} ${unit(m[3])}` };
+  m = new RegExp(`^(\\d+(?:[.,]\\d+)?)\\s*${UNIT_RE}?\\.?\\s+(.+)$`, 'i').exec(t);
+  if (m) return { name: m[3], qty: `${num(m[1])} ${unit(m[2])}` };
+  return { name: t, qty: null };
+}
+export const knownHints = () => state.known.slice(0, 300).map(k => ({ value: k.name }));
 export const shopCount = () => state.shop.filter(x => !x.done).length;
 
-const tabs = active => `<div class="subnav"><a href="#zakupy" class="${active === 'lista' ? 'on' : ''}">Lista</a><a href="#spizarnia" class="${active === 'spizarnia' ? 'on' : ''}">Spiżarnia</a><a href="#karty" class="${active === 'karty' ? 'on' : ''}">Karty</a></div>`;
+const tabs = active => `<div class="subnav"><a href="#zakupy" class="${active === 'lista' ? 'on' : ''}">Lista</a><a href="#spizarnia" class="${active === 'spizarnia' ? 'on' : ''}">Spiżarnia</a><a href="#karty" class="${active === 'karty' ? 'on' : ''}">Karty</a><a href="#kaucja" class="${active === 'kaucja' ? 'on' : ''}">Kaucja</a></div>`;
+export const shopTabs = active => tabs(active);
 export const renderPantryTab = () => renderPantry(tabs('spizarnia'));
 const needSql = () => state.shopReady ? '' : `<section class="card warn"><b>Brak tabel zakupów.</b> Uruchom <code>schema-zakupy.sql</code> w Supabase (SQL Editor), potem odśwież.</section>`;
 
 // ------------------------------------------------------------- LISTA
+let editMode = false;
+const mine = new Set();            // pozycje odhaczone/odznaczone na tym telefonie (nie animujemy ich jak zdalnych)
+let knownDone = null;              // id odhaczonych przy poprzednim rysowaniu
+const fresh = new Map();           // id → czas: odhaczone przez drugą osobę, chwilę zostają na miejscu
+let touching = false, pendingDraw = false;
+const redraw = () => { if (touching) pendingDraw = true; else if (route() === 'zakupy') renderShop(); };
+document.addEventListener('pointerdown', e => { if (e.target.closest?.('#view')) touching = true; }, true);
+for (const ev of ['pointerup', 'pointercancel']) document.addEventListener(ev, () => { touching = false; if (pendingDraw || [...fresh.values()].includes('expired')) { pendingDraw = false; setTimeout(redraw, 0); } }, true);
+const route = () => (location.hash.slice(1) || 'start').split('?')[0];
+const hasDoneBy = () => state.shop.some(x => 'done_by' in x);
+const meId = () => state.user?.id;
+const initialOf = uid => (state.members.find(m => m.user_id === uid)?.display_name || '?').trim()[0]?.toUpperCase() || '?';
+function tick(item) {
+  mine.add(item.id);
+  const done = !item.done;
+  db.updateShopItem(item, { done, done_at: done ? new Date().toISOString() : null, ...(hasDoneBy() ? { done_by: done ? meId() || null : null } : {}) });
+  if (done) toast(`Odhaczono: ${item.name}`, false, { label: 'Cofnij', fn: () => { const it = state.shop.find(x => x.id === item.id); if (it?.done) tick(it); } });
+}
 let sel = (() => { try { return localStorage.getItem('dom:shoplist') ?? '*'; } catch { return '*'; } })();
 const setSel = v => { sel = v; try { localStorage.setItem('dom:shoplist', v); } catch {} };
 const listNames = () => [...new Set([...state.lists.map(l => l.name), ...state.shop.map(x => x.list).filter(Boolean)])];
@@ -50,9 +84,19 @@ export function renderShop() {
   const names = listNames();
   if (sel !== '*' && sel !== '' && !names.includes(sel)) setSel('*');
   const inSel = x => sel === '*' || (x.list || '') === sel;
-  const todo = state.shop.filter(x => !x.done && inSel(x))
+  // zdalne odhaczenia: zostają chwilę na miejscu (szare), potem zjeżdżają do koszyka
+  const now = Date.now();
+  if (knownDone) for (const x of state.shop) if (x.done && !knownDone.has(x.id) && !mine.has(x.id) && !fresh.has(x.id)) {
+    fresh.set(x.id, now); setTimeout(() => { fresh.set(x.id, 'expired'); redraw(); }, 1500);
+  }
+  // wygasłe przenosimy dopiero, gdy nikt nie trzyma palca na ekranie
+  if (!touching) for (const [id, v] of [...fresh]) if (v === 'expired') fresh.delete(id);
+  knownDone = new Set(state.shop.filter(x => x.done).map(x => x.id));
+  for (const id of [...mine]) if (!state.shop.some(x => x.id === id)) mine.delete(id);
+  const isFresh = x => fresh.has(x.id);
+  const todo = state.shop.filter(x => (!x.done || isFresh(x)) && inSel(x))
     .sort((a, b) => (AISLE_ORDER[a.aisle] ?? 99) - (AISLE_ORDER[b.aisle] ?? 99) || a.created_at.localeCompare(b.created_at));
-  const done = state.shop.filter(x => x.done && inSel(x)).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
+  const done = state.shop.filter(x => x.done && !isFresh(x) && inSel(x)).sort((a, b) => (b.done_at || '').localeCompare(a.done_at || ''));
   const pending = db.shopQueue().length;
   const cnt = n => state.shop.filter(x => !x.done && (n === '*' || (x.list || '') === n)).length;
   const general = todo.filter(x => !x.list);
@@ -65,23 +109,22 @@ export function renderShop() {
 
   view.innerHTML = `
     ${tabs('lista')}${needSql()}
+    <div class="row between shophead"><span></span><button type="button" class="btn small" id="editList" aria-pressed="${editMode}">${editMode ? 'Gotowe' : `${icon('edit')} Edytuj listę`}</button></div>
     <div class="pills listbar">
       ${[['*', 'Wszystkie'], ['', `${icon('cart', 'ic-svg ic-inline')} Ogólna`], ...names.map(n => [n, `${listIcon(n)} ${esc(n)}`])].map(([v, l]) =>
         `<button type="button" class="pill${v === sel ? ' on' : ''}" data-l="${esc(v)}">${l}${cnt(v) ? ` <small>${cnt(v)}</small>` : ''}</button>`).join('')}
       <button type="button" class="pill" id="newList" aria-label="Nowa lista">＋ lista</button>
     </div>
-    <form class="addrow" id="af" autocomplete="off">
-      <input name="name" placeholder="Dodaj do ${esc(target)}" list="known" enterkeyhint="done" value="${esc(draft.name)}">
-      <input name="qty" placeholder="ile" class="qty" inputmode="decimal" value="${esc(draft.qty)}">
-      ${unitSelect('unit', draft.unit)}
-      <button class="btn primary" aria-label="Dodaj">+</button>
-      <datalist id="known">${state.known.slice(0, 300).map(k => `<option value="${esc(k.name)}">`).join('')}</datalist>
+    <form class="qadd" id="af" autocomplete="off">
+      <label class="qin">${icon('cart')}<input name="name" placeholder="Dopisz, np. mleko 2 l" aria-label="Dopisz do listy: ${esc(target)}" enterkeyhint="done" value="${esc(draft.name)}"></label>
+      <button class="qplus" aria-label="Dodaj do listy">${icon('plus')}</button>
     </form>
+    ${sugRow('knownSug', knownHints())}
     ${pending ? `<p class="hint">${state.online ? 'Wysyłanie…' : `Offline — ${pending} zmian wyśle się po powrocie sieci.`}</p>` : ''}
-    <section class="card flush">${rows || '<p class="muted center pad">Lista jest pusta.</p>'}</section>
-    ${done.length ? `<section class="card flush done"><div class="day">Kupione (${done.length})</div>${done.map(itemRow).join('')}</section>
+    <section class="slist${editMode ? ' editing' : ''}">${rows || '<p class="muted center pad">Lista jest pusta. Dopisz coś w polu wyżej.</p>'}</section>
+    ${done.length ? `<section class="slist basket" aria-label="W koszyku"><div class="bhead"><span>W koszyku (${done.length})</span></div>${done.map(itemRow).join('')}</section>
       <div class="row between">
-        <button class="btn" id="clr">Wyczyść kupione</button>
+        <button class="btn" id="clr">Wyczyść koszyk</button>
         <button class="btn primary" id="toExp">Zapisz jako wydatek</button>
       </div>` : ''}
     ${sel !== '*' && sel !== '' ? `<button class="btn danger small" id="delList">Usuń listę „${esc(sel)}”</button>` : ''}`;
@@ -97,21 +140,21 @@ export function renderShop() {
 
   const f = view.querySelector('#af');
   // tekst w polu przetrwa odświeżenie listy (np. gdy druga osoba coś odhaczy)
-  f.oninput = f.onchange = () => { draft.name = f.name.value; draft.qty = f.qty.value; draft.unit = f.unit.value; };
+  f.oninput = f.onchange = () => { draft.name = f.name.value; };
+  bindSugRow(view, f.name, 'knownSug', knownHints(), () => { draft.name = f.name.value; f.requestSubmit(); });
+  view.querySelector('#editList').onclick = () => { editMode = !editMode; renderShop(); };
   f.name.onfocus = () => draft.focus = true;
   f.name.onblur = () => setTimeout(() => { if (document.activeElement?.closest('#af') == null) draft.focus = false; }, 0);
   if (draft.focus) f.name.focus();
   f.onsubmit = e => {
     e.preventDefault();
-    const name = f.name.value.trim(); if (!name) return;
-    const q = f.qty.value.trim();
+    const { name, qty } = parseShopText(f.name.value); if (!name) return;
     draft = { name: '', qty: '', unit: 'szt', focus: true };
-    db.addShopItem(name, q ? `${q} ${f.unit.value}` : '', guessAisle(name), sel !== '*' && sel !== '' ? sel : null);
+    db.addShopItem(name, qty || '', guessAisle(name), sel !== '*' && sel !== '' ? sel : null);
   };
   view.querySelectorAll('.sitem').forEach(el => {
     const item = state.shop.find(x => x.id === el.dataset.id);
-    el.querySelector('.tick').onclick = () => db.toggleShopItem(item);
-    el.querySelector('.edit').onclick = () => go('produkt?id=' + item.id);
+    el.querySelector('.tick').onclick = () => editMode ? go('produkt?id=' + item.id) : fresh.has(item.id) ? null : tick(item);
   });
   view.querySelector('#clr')?.addEventListener('click', () => {
     if (!confirm(`Usunąć ${done.length} kupionych pozycji z listy?`)) return;
@@ -129,10 +172,11 @@ export function renderShop() {
 }
 
 function itemRow(x) {
-  return `<div class="sitem${x.done ? ' is-done' : ''}${x._pending ? ' pending' : ''}" data-id="${x.id}">
-    <button class="tick" aria-label="${x.done ? 'Odznacz' : 'Kupione'}"><span class="box">${x.done ? icon('check') : ''}</span>
-      <span class="nm">${esc(x.name)}${x.qty ? ` <small>${esc(x.qty)}</small>` : ''}</span></button>
-    <button class="edit" aria-label="Edytuj">✎</button></div>`;
+  const fade = fresh.has(x.id);
+  const who = x.done && x.done_by && x.done_by !== meId() ? `<span class="who" aria-label="odhaczone przez ${esc(state.members.find(m => m.user_id === x.done_by)?.display_name || 'drugą osobę')}">${esc(initialOf(x.done_by))}</span>` : '';
+  return `<div class="sitem${x.done && !fade ? ' is-done' : ''}${fade ? ' fading' : ''}${x._pending ? ' pending' : ''}" data-id="${x.id}">
+    <button class="tick" role="${editMode ? 'link' : 'checkbox'}" ${editMode ? `aria-label="Edytuj: ${esc(x.name)}"` : `aria-checked="${!!x.done}"`}><span class="box">${x.done ? icon('check') : editMode ? icon('edit') : ''}</span>
+      <span class="nm">${esc(x.name)}</span>${who}${x.qty ? `<small class="q">${esc(x.qty)}</small>` : ''}</button></div>`;
 }
 
 export function renderShopItem(params) {
@@ -163,34 +207,26 @@ export function renderShopItem(params) {
 }
 
 // ------------------------------------------------------------- KARTY
-const FORMATS = [['EAN13', 'EAN-13'], ['EAN8', 'EAN-8'], ['CODE128', 'Code 128'], ['UPC', 'UPC-A'], ['CODE39', 'Code 39'], ['ITF', 'ITF'], ['QR', 'Kod QR']];
-const COLORS = ['#2f6f62', '#c0392b', '#e67e22', '#f1c40f', '#27ae60', '#2980b9', '#8e44ad', '#34495e', '#d81b60', '#6d4c41'];
-const guessFormat = n => /^\d{13}$/.test(n) ? 'EAN13' : /^\d{8}$/.test(n) ? 'EAN8' : /^\d{12}$/.test(n) ? 'UPC' : 'CODE128';
-const textOn = hex => { const n = parseInt(hex.slice(1), 16); return ((n >> 16) * 299 + ((n >> 8 & 255) * 587) + (n & 255) * 114) / 1000 > 150 ? '#1d2523' : '#fff'; };
+const COLORS = ['#2f6f62', '#c0392b', '#e67e22', '#f1c40f', '#27ae60', '#2471a3', '#8e44ad', '#34495e', '#d81b60', '#6d4c41'];
+// stary niebieski #2980b9 dawał za słaby kontrast z białym tekstem (4,3:1) — zapisane karty dostają ciemniejszy odcień
+const cardColor = c => c === '#2980b9' ? '#2471a3' : c;
+const COLOR_NAMES = ['morski', 'czerwony', 'pomarańczowy', 'żółty', 'zielony', 'niebieski', 'fioletowy', 'grafitowy', 'różowy', 'brązowy'];
+const textOn = hex => {
+  const n = parseInt(hex.slice(1), 16), ch = c => { c /= 255; return c <= .03928 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4; };
+  const L = .2126 * ch(n >> 16) + .7152 * ch(n >> 8 & 255) + .0722 * ch(n & 255);
+  return (L + .05) / (0.0175 + .05) > 1.05 / (L + .05) ? '#1d2523' : '#fff';   // #1d2523 ≈ luminancja 0,0175
+};
 
 export function renderCards() {
   view.innerHTML = `${tabs('karty')}${needSql()}
-    <div class="cards">${state.cards.map(c => `<a class="lcard" href="#karta?id=${c.id}" style="background:${esc(c.color)};color:${textOn(c.color)}">
+    <div class="cards">${state.cards.map(c => `<a class="lcard" href="#karta?id=${c.id}" style="background:${esc(cardColor(c.color))};color:${textOn(cardColor(c.color))}">
       <b>${esc(c.name)}</b><small>${esc(c.number.slice(-4).padStart(Math.min(c.number.length, 8), '•'))}</small></a>`).join('')}
       <a class="lcard add" href="#karta-edytuj">+ Dodaj kartę</a></div>
     <p class="hint">Karty działają też bez internetu.</p>`;
 }
 
-function drawCode(el, c) {
-  if (c.format === 'QR') {
-    const qr = qrcode(0, 'M'); qr.addData(c.number); qr.make();
-    el.innerHTML = qr.createSvgTag({ cellSize: 8, margin: 2, scalable: true });
-    return;
-  }
-  el.innerHTML = '<svg></svg>';
-  try {
-    JsBarcode(el.querySelector('svg'), c.number, { format: c.format, displayValue: false, margin: 10, height: 110, width: 2.6, background: '#fff' });
-  } catch {
-    el.innerHTML = `<p class="neg">Numer nie pasuje do formatu ${esc(c.format)}. Zmień format w edycji.</p>`;
-  }
-}
-
 let wakeLock = null;
+export const keepScreenOn = () => navigator.wakeLock?.request('screen').then(l => { wakeLock = l; }).catch(() => {});
 export function renderCard(params) {
   const c = state.cards.find(x => x.id === params.id);
   if (!c) { go('karty'); return; }
@@ -206,11 +242,11 @@ export function renderCard(params) {
   drawCode(view.querySelector('#code'), c);
   navigator.wakeLock?.request('screen').then(l => { wakeLock = l; }).catch(() => {});
 }
-window.addEventListener('hashchange', () => { if (!location.hash.startsWith('#karta?')) { wakeLock?.release().catch(() => {}); wakeLock = null; } });
+window.addEventListener('hashchange', () => { if (!/^#(karta|kaucja-kod)\?/.test(location.hash)) { wakeLock?.release().catch(() => {}); wakeLock = null; } });
 
 export function renderCardForm(params) {
   const c = params.id ? state.cards.find(x => x.id === params.id) : null;
-  let color = c?.color || COLORS[state.cards.length % COLORS.length];
+  let color = (c && cardColor(c.color)) || COLORS[state.cards.length % COLORS.length];
   view.innerHTML = `
     <form class="card" id="cf" autocomplete="off">
       <h2>${c ? 'Edytuj kartę' : 'Nowa karta'}</h2>
@@ -226,7 +262,7 @@ export function renderCardForm(params) {
       <label class="field">Format kodu<select name="format" style="width:100%">${FORMATS.map(([v, l]) => `<option value="${v}" ${v === (c?.format || 'CODE128') ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <div class="code-box small" id="prev"></div>
       <div class="field">Kolor</div>
-      <div class="swatches">${COLORS.map(x => `<button type="button" class="sw${x === color ? ' on' : ''}" data-c="${x}" style="background:${x}" aria-label="Kolor"></button>`).join('')}</div>
+      <div class="swatches">${COLORS.map(x => `<button type="button" class="sw${x === color ? ' on' : ''}" data-c="${x}" style="background:${x}" aria-label="Kolor ${COLOR_NAMES[COLORS.indexOf(x)] || x}" aria-pressed="${x === color}"></button>`).join('')}</div>
       <label class="field">Notatka<input name="note" value="${esc(c?.note || '')}" placeholder="np. karta Oli"></label>
       <div class="row between">
         ${c ? '<button type="button" class="btn danger" id="del">Usuń</button>' : '<span></span>'}
@@ -238,7 +274,7 @@ export function renderCardForm(params) {
   f.number.oninput = () => { if (!c) f.format.value = guessFormat(f.number.value.trim()); preview(); };
   f.format.onchange = preview;
   preview();
-  view.querySelectorAll('.sw').forEach(b => b.onclick = () => { color = b.dataset.c; view.querySelectorAll('.sw').forEach(x => x.classList.toggle('on', x === b)); });
+  view.querySelectorAll('.sw').forEach(b => b.onclick = () => { color = b.dataset.c; view.querySelectorAll('.sw').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); }); });
   view.querySelector('#scan').onclick = () => guard(() => scan(f, preview));
   const file = view.querySelector('#scanFile');
   view.querySelector('#scanImg').onclick = () => { stopScan(); file.value = ''; file.click(); };
@@ -258,7 +294,7 @@ export function renderCardForm(params) {
 // --- skanowanie aparatem (Chrome na Androidzie: BarcodeDetector)
 const DET_FORMATS = { ean_13: 'EAN13', ean_8: 'EAN8', code_128: 'CODE128', upc_a: 'UPC', code_39: 'CODE39', itf: 'ITF', qr_code: 'QR' };
 let stream = null, scanning = false;
-function stopScan() {
+export function stopScan() {
   scanning = false;
   stream?.getTracks().forEach(t => t.stop()); stream = null;
   const box = document.getElementById('scanBox'); if (box) box.innerHTML = '';
@@ -270,13 +306,15 @@ async function detector() {
   return new BarcodeDetector({ formats: Object.keys(DET_FORMATS).filter(x => supported.includes(x)) });
 }
 function fillCode(f, code, onDone) {
-  f.number.value = code.rawValue;
-  f.format.value = DET_FORMATS[code.format] || guessFormat(code.rawValue);
+  // prefiks AIM (np. „]C1”) zdejmujemy; „]C1” = GS1-128
+  const c = normalizeCode(code.rawValue, /^\]C1/.test(code.rawValue) ? null : DET_FORMATS[code.format]);
+  f.number.value = c.number;
+  f.format.value = c.format;
   navigator.vibrate?.(80);
   onDone(); toast('Odczytano kod');
 }
 // Kod ze zdjęcia lub zrzutu ekranu: próbuje całe zdjęcie, potem obrócone (kody pionowe) i pomniejszone (bardzo duże zdjęcia)
-async function scanImage(file, f, onDone) {
+export async function scanImage(file, f, onDone) {
   const det = await detector();
   const img = await createImageBitmap(file);
   const tries = [{ rot: 0, max: 0 }, { rot: 90, max: 0 }, { rot: 0, max: 1600 }, { rot: 90, max: 1600 }];
@@ -298,9 +336,12 @@ async function scanImage(file, f, onDone) {
   img.close?.();
   throw new Error('Nie znalazłem kodu na zdjęciu. Przytnij zdjęcie do samego kodu albo wpisz numer ręcznie.');
 }
-async function scan(f, onDone) {
+export async function scan(f, onDone) {
   const det = await detector();
-  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
+  const track = stream.getVideoTracks()[0];
+  const caps = track.getCapabilities?.() || {};
+  if (caps.focusMode?.includes('continuous')) await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
   const box = view.querySelector('#scanBox');
   box.innerHTML = '<video class="scanvid" playsinline muted></video><p class="hint center">Skieruj aparat na kod kreskowy karty</p>';
   const video = box.querySelector('video');

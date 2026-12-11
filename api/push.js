@@ -121,6 +121,14 @@ async function daily() {
     const pan = await q(`pantry?household_id=eq.${h}&and=(expires.gte.${t},expires.lte.${addDays(t, 1)})&select=name,expires`);
     if (pan.length) n += await send(h, 'pantry', { title: '🥫 Kończy się termin', body: pan.map(p => `${p.name} (${p.expires === t ? 'dziś' : 'jutro'})`).join(', '),
       tag: 'pantry', url: './#spizarnia' });
+    // rośliny: termin podlewania dziś lub zaległy — jedno zbiorcze powiadomienie (tabela może jeszcze nie istnieć)
+    const pl = await q(`plants?household_id=eq.${h}&next_due=lte.${t}&select=*`).catch(() => []);
+    if (pl.length) n += await send(h, 'plants', { title: '💧 Do podlania', body: pl.map(p => p.name + (p.qty > 1 ? ` ×${p.qty}` : '') + (p.next_due < t ? ' (zaległe)' : '')).join(', '),
+      tag: 'plants', url: './#rosliny' });
+    // paragony kaucyjne: termin ważności dziś lub w ciągu 2 dni
+    const dr = await q(`deposit_receipts?household_id=eq.${h}&used_on=is.null&and=(expires_on.gte.${t},expires_on.lte.${in2})&select=shop,amount,expires_on`).catch(() => []);
+    if (dr.length) n += await send(h, 'kaucja', { title: '♻️ Paragon kaucyjny traci ważność',
+      body: dr.map(r => `${r.shop} ${zl(Number(r.amount))} (${r.expires_on === t ? 'dziś' : plDate(r.expires_on)})`).join(', '), tag: 'kaucja', url: './#kaucja' });
   }
   return n;
 }

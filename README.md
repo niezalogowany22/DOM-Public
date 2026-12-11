@@ -1,24 +1,27 @@
 # Dom — wspólna aplikacja domowa
 
-Jedna aplikacja na telefon (PWA, Android) dla dwóch osób prowadzących wspólny dom: wydatki z rozliczaniem jak w Tricount, budżet wspólnego konta, lista zakupów, karty lojalnościowe, przepisy i menu, wyjazdy ze znajomymi, grafik pracy i liczniki mediów.
+Jedna aplikacja na telefon (PWA, Android) dla dwóch osób prowadzących wspólny dom: wydatki z rozliczaniem jak w Tricount, budżet wspólnego konta, lista zakupów, karty lojalnościowe, paragony kaucyjne, przepisy i menu, rośliny z przypomnieniami o podlewaniu, wyjazdy ze znajomymi, grafik pracy i liczniki mediów.
 
-Działa za darmo na **Supabase** (baza, logowanie, zdjęcia) i **Vercel** (hosting, powiadomienia). Interfejs po polsku, wygląd Material 3 Expressive, jasny i ciemny motyw.
+Działa za darmo na **Supabase** (baza, logowanie, zdjęcia) i **Vercel** (hosting, powiadomienia). Interfejs po polsku, jasny i ciemny motyw, duże czytelne kwoty i szybki wpis z ekranu startowego.
 
 ![Przegląd ekranów](docs/przeglad.png)
 
-> Dane na zrzutach są przykładowe.
+> Dane na zrzutach są przykładowe. Zrzuty pokazują jeszcze poprzedni wygląd — zmiany opisuje [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Funkcje
 
-- **Wydatki**: konto wspólne lub prywatne, kategorie, podział po równo / częściami / kwotami, zdjęcie paragonu, rozliczenie minimalną liczbą przelewów, wyszukiwarka, działanie bez internetu
+- **Start**: lista spraw na dziś (zmiany w grafiku, opłaty do zapłacenia, rośliny do podlania, odczyty liczników), ile zostało w budżecie, saldo i przypięty szybki wpis: dopisanie do listy zakupów albo nowy wydatek
+- **Wydatki**: kwota najpierw na klawiaturze ekranowej, konto wspólne lub prywatne, kategorie, podział po równo / częściami / kwotami, zdjęcie paragonu, rozliczenie minimalną liczbą przelewów, wyszukiwarka, działanie bez internetu
 - **Budżet**: limit miesięczny konta wspólnego, saldo konta, prognoza do końca miesiąca, opłaty cykliczne z przypomnieniami, raport miesiąca
 - **Import z banku**: wyciąg CSV z Millennium. Plik jest czytany tylko w telefonie, do bazy trafiają wybrane transakcje, bez numerów kont
-- **Zakupy**: wspólna lista na żywo, jednostki, osobne listy (np. IKEA, Internet), spiżarnia z terminami ważności
+- **Zakupy**: wspólna lista na żywo, tryb „w sklepie” (odhaczone zjeżdżają do koszyka, z „Cofnij”), jednostki, osobne listy (np. IKEA, Internet), spiżarnia z terminami ważności
 - **Karty lojalnościowe**: kod kreskowy / QR, skan aparatem albo ze zrzutu ekranu
+- **Paragony kaucyjne**: bony z automatu za butelki z kodem do pokazania przy kasie (także GS1-128), suma do odebrania, historia, przypomnienie o terminie ważności
+- **Rośliny**: wbudowana polska baza ok. 175 roślin doniczkowych, ziół i balkonowych (światło, woda, wilgotność, temperatura, toksyczność wg ASPCA), kilka sztuk na jednej karcie albo osobno; sugerowany okres podlewania zmienia się z sezonem i dopasowuje do Waszych podlewań; poranne przypomnienie i termin w Kalendarzu Google
 - **Kuchnia**: przepisy (także import z adresu strony), menu tygodnia, składniki na listę zakupów
 - **Wyjazdy**: wspólne koszty z gośćmi bez konta, link tylko do odczytu dla znajomych
-- **Grafik**: osobny grafik każdej osoby, zapis do Kalendarza Google, podgląd grafiku drugiej osoby
-- **Liczniki**: odczyty prądu, wody i CO, taryfy, koszty i rozliczenia, eksport do Excela
+- **Grafik**: osobny grafik każdej osoby, automatyczna synchronizacja z Kalendarzem Google, podgląd grafiku drugiej osoby
+- **Liczniki**: odczyty prądu, wody i CO krok po kroku, przypomnienie o odczytach na Starcie, taryfy, koszty i rozliczenia, eksport do Excela
 - **Gwarancje**, **powiadomienia push**, **kopia zapasowa** (JSON)
 
 ## Uruchomienie własnej kopii
@@ -36,6 +39,9 @@ Działa za darmo na **Supabase** (baza, logowanie, zdjęcia) i **Vercel** (hosti
    7. `schema-import.sql`
    8. `schema-powiadomienia.sql`
    9. `schema-grafik.sql`
+   10. `schema-kaucja.sql`
+   11. `schema-rosliny.sql`
+   12. `schema-etap22.sql` (opcjonalnie: inicjał osoby, która odhaczyła produkt na liście)
 3. **Project Settings → API Keys**: skopiuj adres projektu i klucz **publishable** (anon).
 
 ### 2. Kod i hosting
@@ -50,7 +56,7 @@ Działa za darmo na **Supabase** (baza, logowanie, zdjęcia) i **Vercel** (hosti
 ### 3. Konta
 
 1. Obie osoby zakładają konto w aplikacji (e-mail i hasło).
-2. Pierwsza osoba tworzy dom, druga dołącza **kodem zaproszenia** (Więcej → Dom).
+2. Pierwsza osoba tworzy dom, druga dołącza **kodem zaproszenia** (Ustawienia → Dom).
 3. **Ważne:** potem wyłącz rejestrację: Supabase → Authentication → Sign In / Providers → *Allow new users to sign up* → **off**.
 
 ### 4. Powiadomienia (opcjonalnie)
@@ -70,7 +76,7 @@ Codzienne przypomnienia (opłaty, gwarancje, spiżarnia, liczniki) wysyła cron 
 
 ### 5. Grafik → Kalendarz Google (opcjonalnie)
 
-Bez tego kroku grafik działa normalnie, tylko w aplikacji. Żeby przycisk „Zapisz” wysyłał zmiany do Kalendarza Google:
+Bez tego kroku grafik i rośliny działają normalnie, tylko w aplikacji. Żeby zmiany w grafiku same trafiały do Kalendarza Google, a terminy podlewania pojawiały się w kalendarzu (Rośliny → Kalendarz Google):
 
 1. [script.google.com](https://script.google.com) → **Nowy projekt** → wklej `apps-script/Code.gs`.
 2. Ustawienia projektu → zaznacz „Pokaż plik manifestu” → wklej treść `apps-script/appsscript.json`.
@@ -80,6 +86,10 @@ Bez tego kroku grafik działa normalnie, tylko w aplikacji. Żeby przycisk „Za
 6. Kalendarz drugiej osoby musi być udostępniony osobie, która wdrożyła skrypt, z prawem **„Wprowadzanie zmian w wydarzeniach”**.
 
 Skrypt nie ma w kodzie żadnych ID kalendarzy, bo dostaje je z aplikacji. Zmienia tylko wydarzenia, które sam utworzył, albo te, których tytuł pasuje do kategorii grafiku. Inne wydarzenia w kalendarzu zostają nietknięte. Po zmianie `Code.gs`: Wdróż → Zarządzaj wdrożeniami → edytuj → Wersja: **Nowa** (adres zostaje ten sam).
+
+## Zmiany
+
+Historia zmian: [`CHANGELOG.md`](CHANGELOG.md). Aktualizując istniejącą kopię, wgraj wszystkie pliki i uruchom SQL wymieniony przy danej wersji.
 
 ## Bezpieczeństwo
 

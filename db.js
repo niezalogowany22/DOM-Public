@@ -16,6 +16,8 @@ export const state = {
   recipes: [], plan: [], kitchenReady: true,
   budget: null, deposits: [], recurring: [], budgetReady: true, rules: [],
   warranties: [], pantry: [], extrasReady: true, bills: { readings: [], periods: [], expenses: [] },
+  receipts: [], kaucjaReady: true,
+  plants: [], waterings: [], plantSettings: null, plantsReady: true,
   online: navigator.onLine, loaded: false,
 };
 const listeners = new Set();
@@ -32,6 +34,7 @@ const saveCache = () => lsSet(ckey(), {
   recipes: state.recipes, plan: state.plan,
   budget: state.budget, deposits: state.deposits, recurring: state.recurring,
   warranties: state.warranties, pantry: state.pantry,
+  receipts: state.receipts, plants: state.plants, waterings: state.waterings, plantSettings: state.plantSettings,
 });
 
 // ------------------------------------------------------------- konto i dom
@@ -170,6 +173,16 @@ export async function refresh() {
   state.extrasReady = !wr.error && !pa.error;
   if (state.extrasReady) Object.assign(state, { warranties: wr.data, pantry: pa.data });
   state.bills = { readings: (lr.data || []).filter(r => r.bill_amount != null), periods: (lp.data || []).filter(p => p.actual_amount != null), expenses: le.data || [] };
+  const [dr, pl, pw, ps] = await Promise.all([
+    sb.from('deposit_receipts').select('*').eq('household_id', h).order('issued_on', { ascending: false }).limit(300),
+    sb.from('plants').select('*').eq('household_id', h).order('name'),
+    sb.from('plant_waterings').select('*').eq('household_id', h).gte('day', new Date(Date.now() - 400 * 864e5).toLocaleDateString('sv-SE')).order('day', { ascending: false }),
+    sb.from('plant_settings').select('*').eq('household_id', h),
+  ]);
+  state.kaucjaReady = !dr.error;
+  state.receipts = dr.error ? [] : dr.data;
+  state.plantsReady = !pl.error && !pw.error;
+  Object.assign(state, { plants: pl.error ? [] : pl.data, waterings: pw.error ? [] : pw.data, plantSettings: ps.error ? null : (ps.data[0] || null) });
   if (await ensureDefaults()) return refresh();
   saveCache();
   emit();
@@ -214,7 +227,7 @@ export function subscribe() {
   let timer = null;
   const later = () => { clearTimeout(timer); timer = setTimeout(() => refresh().catch(console.warn), 400); };
   channel = sb.channel('dom-' + h);
-  for (const table of ['split_groups', 'split_people', 'split_categories', 'split_expenses', 'shop_items', 'shop_lists', 'loyalty_cards', 'recipes', 'meal_plan', 'budget_settings', 'joint_deposits', 'recurring', 'warranties', 'pantry'])
+  for (const table of ['split_groups', 'split_people', 'split_categories', 'split_expenses', 'shop_items', 'shop_lists', 'loyalty_cards', 'recipes', 'meal_plan', 'budget_settings', 'joint_deposits', 'recurring', 'warranties', 'pantry', 'deposit_receipts', 'plants', 'plant_waterings', 'plant_settings'])
     channel.on('postgres_changes', { event: '*', schema: 'public', table, filter: `household_id=eq.${h}` }, later);
   channel.subscribe();
 }
@@ -346,8 +359,8 @@ export async function receiptUrl(path) {
   return data.signedUrl;
 }
 
-// Zdjęcie paragonu: max 1600 px, JPEG ~0.7 → zwykle 150–300 KB
-export async function compressImage(file, max = 1600, q = 0.7) {
+// Zdjęcie paragonu: max 2800 px, JPEG ~0.82 → zwykle 0,4–1 MB, drobny druk czytelny
+export async function compressImage(file, max = 2800, q = 0.82) {
   const img = await createImageBitmap(file).catch(() => null);
   if (!img) return file;
   const s = Math.min(1, max / Math.max(img.width, img.height));
@@ -491,6 +504,7 @@ export function addShopItem(name, qty, aisle, list = null) {
   if (ki >= 0) state.known[ki] = kn; else state.known.push(kn);
   ops.push({ t: 'known', row: kn });
   shopEnqueue(ops);
+  return dup ? { id: dup.id, prev: strip(dup) } : { id: row.id, prev: null };
 }
 const strip = x => { const { _pending, ...r } = x; return r; };
 export function updateShopItem(item, changes) {

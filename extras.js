@@ -112,7 +112,7 @@ function bindCharts(view) {
   });
 }
 
-export function renderCharts(view, params) {
+export function renderCharts(view, params, { embed = false } = {}) {
   const year = +(params.y || defaultYear());
   const kind = params.k || 'co';
   const cur = buildMonths(state.readings, state.tariffs, `${year}-01-01`, `${year}-12-01`, state.expenses);
@@ -146,8 +146,8 @@ export function renderCharts(view, params) {
   const dec = kind === 'prad' ? 0 : 3;
 
   view.innerHTML = `
-    ${subnav('wykresy', year)}
-    <div class="row between">${yearSelect(year, 'wykresy')}</div>
+    ${embed ? '' : `${subnav('wykresy', year)}
+    <div class="row between">${yearSelect(year, 'wykresy')}</div>`}
     <section class="card">
       <div class="row between"><h2>Zużycie</h2>
         <select id="kind">${Object.entries(KINDS).map(([k, x]) => `<option value="${k}" ${k === kind ? 'selected' : ''}>${x.label}</option>`).join('')}</select></div>
@@ -171,13 +171,14 @@ export function renderCharts(view, params) {
       ${barChart({ labels: MSHORT, series: two(r => r.media), unit: 'zł', decimals: 2, trend: trendOf(r => r.media), marks: true })}
       ${stats(r => r.media, 'zł', 2)}
     </section>
-    <p class="hint center">Dotknij miesiąca, żeby zobaczyć wartości. Szczegóły w tabeli: <a href="#l-koszty?y=${year}">Miesiące</a>.</p>`;
-  bindYear(view); bindCharts(view);
-  view.querySelector('#kind').onchange = e => { go(`l-wykresy?y=${year}&k=${e.target.value}`); };
+    <p class="hint center">Dotknij miesiąca, żeby zobaczyć wartości.</p>`;
+  if (!embed) bindYear(view);
+  bindCharts(view);
+  view.querySelector('#kind').onchange = e => { go(`l-koszty?y=${year}&k=${e.target.value}&s=wykresy`); };
 }
 
 // ============================================================ RACHUNKI ZA PRĄD
-export function renderBills(view, params) {
+export function renderBills(view, params, { embed = false } = {}) {
   const rs = state.readings.filter(r => r.kind === 'prad').sort((a, b) => a.month < b.month ? -1 : 1);
   const segs = [];
   for (let i = 1; i < rs.length; i++) {
@@ -195,7 +196,7 @@ export function renderBills(view, params) {
   const year = +(params.y || defaultYear());
 
   view.innerHTML = `
-    ${subnav('rachunki', year)}
+    ${embed ? '' : subnav('rachunki', year)}
     <section class="card">
       <h2>Rachunki a wyliczenia</h2>
       ${withBill.length ? `<dl class="kv">
@@ -212,14 +213,14 @@ export function renderBills(view, params) {
         <span class="muted">${fmtNum(s.kwh, 0)} kWh</span></div>
       <dl class="kv">
         <dt>Wyliczenie</dt><dd>${fmtZl(s.calc)}</dd>
-        <dt>Rachunek</dt><dd>${s.bill == null ? `<a href="#l-odczyt?m=${s.to}">dodaj kwotę</a>` : fmtZl(s.bill)}</dd>
+        <dt>Rachunek</dt><dd>${s.bill == null ? `<a class="btn small" href="#l-odczyt?m=${s.to}&full=1">Dodaj kwotę</a>` : fmtZl(s.bill)}</dd>
         ${s.diff != null ? `<dt>Różnica</dt><dd class="${Math.abs(s.pct) > 3 ? 'neg' : 'muted'}">${fmtDiff(s.diff)} (${s.pct > 0 ? '+' : ''}${s.pct.toFixed(1)}%)</dd>` : ''}
       </dl></section>`).join('')}`;
 }
 
 
 // ============================================================ WYDATKI JEDNORAZOWE
-export function renderExpenses(view, params) {
+export function renderExpenses(view, params, { embed = false } = {}) {
   const year = +(params.y || defaultYear());
   const list = state.expenses.filter(e => +e.month.slice(0, 4) === year)
     .sort((a, b) => a.month === b.month ? (a.created_at < b.created_at ? 1 : -1) : (a.month < b.month ? 1 : -1));
@@ -227,9 +228,9 @@ export function renderExpenses(view, params) {
   const byMonth = {};
   for (const e of list) (byMonth[e.month] ||= []).push(e);
   view.innerHTML = `
-    ${subnav('wydatki', year)}
-    <a class="btn primary big" href="#l-wydatek">+ Dodaj wydatek</a>
-    <div class="row between">${yearSelect(year, 'wydatki')}<span class="muted">razem ${fmtZl(total)}</span></div>
+    ${embed ? '' : subnav('wydatki', year)}
+    <a class="btn primary big" href="#l-wydatek">+ Dodaj wydatek jednorazowy</a>
+    ${embed ? `<p class="muted">razem w ${year}: ${fmtZl(total)}</p>` : `<div class="row between">${yearSelect(year, 'wydatki')}<span class="muted">razem ${fmtZl(total)}</span></div>`}
     ${Object.entries(byMonth).map(([m, es]) => `<section class="card">
       <h2>${monthLabel(m)} <small class="muted">${fmtZl(es.reduce((s, e) => s + +e.amount, 0))}</small></h2>
       <table class="costs">${es.map(e => `<tr class="click" data-id="${e.id}"><td>${esc(e.name)}</td>
@@ -237,7 +238,7 @@ export function renderExpenses(view, params) {
     </section>`).join('') || `<section class="card"><p>Brak wydatków w ${year}.</p>
       <p class="hint">Jednorazowe koszty mieszkania (naprawa, zakup, opłata) wpisane tutaj doliczają się do kosztów danego miesiąca
       i do eksportu. Rozliczenia ze spółdzielnią wpisuj w zakładce Rozliczenia, nie tutaj — inaczej policzą się podwójnie.</p></section>`}`;
-  bindYear(view);
+  if (!embed) bindYear(view);
   view.querySelectorAll('tr[data-id]').forEach(tr => tr.onclick = () => { go('l-wydatek?id=' + tr.dataset.id); });
 }
 

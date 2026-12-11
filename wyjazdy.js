@@ -43,22 +43,22 @@ export function renderTrip(params) {
     <div class="row between"><h2 style="margin:0">${esc(g.name)}</h2><a class="btn small" href="#wyjazd-edytuj?g=${g.id}">Edytuj</a></div>
     <p class="muted small">${dates(g)}${g.archived ? ' · zakończony' : ''}</p>
     <a class="btn primary big" href="#wydatek?g=${g.id}">+ Dodaj wydatek</a>
-    <section class="card">
-      <div class="row between" style="margin:0"><span class="muted">Razem</span><b class="big">${fmtMoney(totalSpent(list), g.currency)}</b></div>
-      ${people.map(p => `<div class="kvrow"><span>${esc(p.name)}${p.user_id ? '' : ' <small class="muted">gość</small>'}</span><b class="${signCls(bal[p.id])}">${bal[p.id] > 0 ? '+' : ''}${fmtMoney(bal[p.id] || 0, g.currency)}</b></div>`).join('')}
+    <section class="tsec">
+      <div class="row between" style="margin:0"><span class="muted">Razem</span><b class="num big">${fmtMoney(totalSpent(list), g.currency)}</b></div>
+      ${people.map(p => `<div class="kvrow"><span>${esc(p.name)}${p.user_id ? '' : ' <small class="muted">gość</small>'}</span><b class="num ${signCls(bal[p.id])}">${bal[p.id] > 0 ? '+' : ''}${fmtMoney(bal[p.id] || 0, g.currency)}</b></div>`).join('')}
     </section>
-    <section class="card">
+    <section class="tsec">
       <div class="row between"><h2>Kto komu</h2><a class="btn small" href="#rozlicz?g=${g.id}">Rozlicz</a></div>
-      ${tr.length ? tr.map(t => `<div class="kvrow"><span>${esc(db.personName(t.from))} → ${esc(db.personName(t.to))}</span><b>${fmtMoney(t.amount, g.currency)}</b></div>`).join('') : '<p class="muted">Wszyscy rozliczeni.</p>'}
+      ${tr.length ? tr.map(t => `<div class="kvrow"><span>${esc(db.personName(t.from))} → ${esc(db.personName(t.to))}</span><b class="num">${fmtMoney(t.amount, g.currency)}</b></div>`).join('') : '<p class="muted">Wszyscy rozliczeni.</p>'}
     </section>
-    <section class="card">
+    <section class="tsec">
       <h2>Podgląd dla znajomych</h2>
       ${link ? `<p class="hint">Każdy z tym linkiem widzi wydatki i saldo tego wyjazdu (bez paragonów i notatek). Nie może nic zmienić.</p>
         <input readonly value="${esc(link)}" id="lnk">
         <div class="row"><button class="btn primary" id="shr">Udostępnij</button><button class="btn danger" id="rvk">Wyłącz link</button></div>`
       : `<p class="hint">Utwórz link tylko do odczytu, np. dla osób bez konta.</p><button class="btn" id="mk">Utwórz link</button>`}
     </section>
-    <section class="card flush">${groupedList(list, g)}</section>`;
+    <section class="slist explist">${groupedList(list, g)}</section>`;
 
   const share = url => navigator.share ? navigator.share({ title: g.name, text: `Wydatki: ${g.name}`, url }).catch(() => {})
     : navigator.clipboard.writeText(url).then(() => toast('Skopiowano link'));

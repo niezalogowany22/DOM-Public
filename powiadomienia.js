@@ -6,7 +6,8 @@ import { view, toast, guard, icon } from './ui.js';
 
 const PREFS = [['shop', 'cart', 'Nowe pozycje na liście zakupów'], ['expense', 'wallet2', 'Nowe wydatki (wpisane przez drugą osobę)'],
   ['budget', 'chart', 'Budżet: 90% i przekroczenie'], ['bills', 'calendar', 'Terminy opłat cyklicznych'], ['warranty', 'shield', 'Koniec gwarancji'],
-  ['pantry', 'jar', 'Terminy w spiżarni'], ['meters', 'meter', 'Odczyt liczników (1. i 3. dnia miesiąca)']];
+  ['pantry', 'jar', 'Terminy w spiżarni'], ['meters', 'meter', 'Odczyt liczników (1. i 3. dnia miesiąca)'],
+  ['plants', 'drop', 'Rośliny do podlania (rano)'], ['kaucja', 'recycle', 'Paragony kaucyjne tracące ważność']];
 const supported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
 const b64 = s => { const p = '='.repeat((4 - s.length % 4) % 4); const r = atob((s + p).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(r, c => c.charCodeAt(0)); };
 

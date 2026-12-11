@@ -1,6 +1,6 @@
 // Grafik — ekran w Dom: swój grafik (edycja), grafik drugiej osoby (podgląd), ustawienia
 import { state } from './db.js';
-import { view, esc, toast, guard, go } from './ui.js';
+import { view, esc, toast, guard, go, sugRow, bindSugRow } from './ui.js';
 import * as gd from './gr-data.js';
 import { G, fmtYM, shiftYM, monthDays, person, cat, catsFor, me, isOwner, entry, fmtH, renderTitle } from './gr-data.js';
 
@@ -64,7 +64,8 @@ function monthReport(pid, ym) {
 }
 
 // ------------------------------------------------------------- ekran główny
-let tool = null, painting = false, strokeVal, stroke = [], status = '', saving = false;
+let tool = null, painting = false, strokeVal, stroke = [], status = '', saving = false, syncErr = false, syncT = null;
+let prevVals = new Map();   // stan dni sprzed bieżącego pociągnięcia (do „Cofnij”)
 const curParams = { p: null, m: null };
 
 export function renderGrafik(params) {
@@ -84,6 +85,7 @@ export function renderGrafik(params) {
   const days = monthDays(ym);
   const offset = (new Date(days[0] + 'T12:00').getDay() + 6) % 7;
   const rep = monthReport(pid, ym);
+  const anyEntry = days.some(d => entry(pid, d));
   const bal = rep.balance;
   const balTxt = Math.abs(bal) < 0.05 ? 'równo z normą' : bal > 0 ? `+${fmtNum(bal)} h <small>(≈ ${fmtNum(bal / rep.dn)} ${dayWord(r1(bal / rep.dn))})</small>`
     : `−${fmtNum(-bal)} h <small>(≈ ${fmtNum(-bal / rep.dn)} ${dayWord(r1(-bal / rep.dn))})</small>`;
@@ -101,11 +103,12 @@ export function renderGrafik(params) {
     ${own ? `<div class="gr-palette">${cats.map(c => `<button type="button" data-tool="${c.id}" class="${tool === c.id ? 'on' : ''}" style="--c:${esc(c.color)}">${esc(c.short || '?')}<small>${esc(c.all_day ? (c.name || 'cały dzień') : `${fmtH(c.start_time)}–${fmtH(c.end_time)}`)}</small></button>`).join('')}
       <button type="button" data-tool="erase" class="erase${tool === 'erase' ? ' on' : ''}">⌫<small>gumka</small></button></div>
       ${cats.length ? '' : '<p class="hint">Nie masz jeszcze kategorii — dodaj je w ustawieniach grafiku (ikona koła zębatego u góry).</p>'}
-      <div class="gr-save"><button class="btn primary" id="save" ${pending && !saving ? '' : 'disabled'}>${saving ? 'Zapisywanie…' : `Zapisz do kalendarza${pending ? ` (${pending})` : ''}`}</button>
-        ${pending ? '<button class="btn" id="discard">Cofnij</button>' : ''}</div>`
+`
       : `<p class="hint">Grafik: ${esc(p.name)} — tylko podgląd. Zmiany wprowadza właściciel na swoim telefonie.</p>`}
-    <p class="hint gr-status" id="grStatus">${esc(status)}</p>
-    <section class="card gr-report">
+    <p class="hint gr-status"><span id="grStatus">${esc(status)}</span>${own && syncErr ? ' <button type="button" class="btn small" id="retry">Spróbuj ponownie</button>' : ''}</p>
+    <section class="gr-report">
+      ${!anyEntry ? '<div class="gr-bal"><span class="muted">Brak zmian w tym miesiącu — wybierz zmianę na dole i dotknij dni.</span></div>' : `<div class="gr-bal"><span class="num">${fmtNum(rep.worked)} h</span><span class="muted">z ${fmtNum(rep.norm)} h</span><b class="num ${bal > 0.05 ? 'pos' : bal < -0.05 ? 'neg' : ''}">${Math.abs(bal) < 0.05 ? '±0 h' : (bal > 0 ? '+' : '−') + fmtNum(Math.abs(bal)) + ' h'}</b></div>`}
+      <details><summary>Szczegóły miesiąca</summary>
       <div class="kvrow"><span>Przepracowane</span><b>${fmtNum(rep.worked)} h</b></div>
       ${counts ? `<p class="hint" style="margin:-4px 0 4px">${rep.shifts} zm. · ${counts}</p>` : ''}
       <div class="kvrow"><span>Norma <small class="muted">${rep.workdays - rep.satHol} dni × ${rep.dn} h${rep.leaveDays ? ` − urlop/L4 ${rep.leaveDays}` : ''}</small></span><b>${fmtNum(rep.norm)} h</b></div>
@@ -113,16 +116,17 @@ export function renderGrafik(params) {
       <div class="kvrow"><span>Dni wolne (za nocki / weekendy / święta)</span><b>${rep.offDays}</b></div>
       ${rep.other ? `<div class="kvrow"><span>Dyżury / inne (poza czasem pracy)</span><b>${fmtNum(rep.otherH)} h</b></div>` : ''}
       ${rep.hols.length ? `<p class="hint">Święta: ${esc(rep.hols.join(', '))}</p>` : ''}
+      </details>
     </section>`;
 
   if (!own) view.querySelector('.gr-report')?.remove();
   view.querySelectorAll('[data-p]').forEach(b => b.onclick = () => go(`grafik?p=${b.dataset.p}&m=${ym}`));
   view.querySelectorAll('[data-tool]').forEach(b => b.onclick = () => { tool = b.dataset.tool; view.querySelectorAll('[data-tool]').forEach(x => x.classList.toggle('on', x === b)); });
   view.querySelector('#reload').onclick = () => pull(pid, ym, true);
-  view.querySelector('#save')?.addEventListener('click', () => save(pid));
-  view.querySelector('#discard')?.addEventListener('click', () => confirm(`Cofnąć ${pending} niezapisanych zmian? Grafik wróci do stanu z kalendarza.`) &&
-    guard(async () => { await gd.discardChanges(pid); setStatus('Zmiany cofnięte'); }));
+  view.querySelector('#retry')?.addEventListener('click', () => syncNow(pid));
   if (own) bindPaint(pid);
+  // zmiany niewysłane z poprzedniego razu → wyślij same
+  if (own && pending && !saving && !syncT) scheduleSync(pid);
   // świeże dane z kalendarza (co najwyżej co 10 min dla miesiąca)
   if (firstView && Date.now() - gd.pulledAt(pid, ym) > 10 * 60e3) pull(pid, ym, false);
 }
@@ -146,6 +150,7 @@ function bindPaint(pid) {
   const paint = date => {
     const cur = entry(pid, date);
     let changed;
+    if (!prevVals.has(date)) prevVals.set(date, cur?.cat ?? null);
     if (!strokeVal) { if (!cur) return; changed = gd.setDayLocal(pid, date, null); }
     else { if (cur?.cat === strokeVal) return; changed = gd.setDayLocal(pid, date, strokeVal); }
     if (!changed) return;
@@ -160,7 +165,7 @@ function bindPaint(pid) {
     grid.setPointerCapture(e.pointerId);
     const cur = entry(pid, cell.dataset.date);
     strokeVal = tool === 'erase' || cur?.cat === tool ? null : tool;
-    painting = true; stroke = [];
+    painting = true; stroke = []; prevVals = new Map();
     paint(cell.dataset.date);
   });
   grid.addEventListener('pointermove', e => {
@@ -172,7 +177,17 @@ function bindPaint(pid) {
     if (!painting) return; painting = false;
     const days = [...new Set(stroke)]; stroke = [];
     if (!days.length) return;
-    guard(async () => { await gd.pushDays(pid, days); await gd.grLoad(); });
+    const prev = new Map([...prevVals].filter(([d]) => days.includes(d)));
+    guard(async () => {
+      await gd.pushDays(pid, days); await gd.grLoad();
+      toast(days.length === 1 ? 'Zapisano zmianę' : `Zapisano ${days.length} dni`, false, { label: 'Cofnij', fn: () => guard(async () => {
+        for (const [d, v] of prev) gd.setDayLocal(pid, d, v);
+        await gd.pushDays(pid, [...prev.keys()]); await gd.grLoad();
+        if (location.hash.startsWith('#grafik')) renderGrafik({ p: pid, m: curParams.m });
+        scheduleSync(pid);
+      }) });
+      scheduleSync(pid);
+    });
   };
   grid.addEventListener('pointerup', end);
   grid.addEventListener('pointercancel', end);
@@ -186,16 +201,24 @@ async function pull(pid, ym, manual) {
   try { await gd.pullMonth(pid, ym); setStatus(`Aktualne z kalendarza · ${new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })}`); }
   catch (e) { setStatus('Nie udało się wczytać z kalendarza: ' + e.message); }
 }
-async function save(pid) {
-  if (saving) return;
-  saving = true; setStatus('Zapisywanie…'); renderGrafik({ p: pid, m: curParams.m });
-  try {
-    const s = await gd.saveToCalendar(pid, ym => setStatus(`Zapisywanie: ${monthLabel(ym)}…`));
-    status = `Zapisano w kalendarzu · nowe: ${s.created}, zmienione: ${s.updated}, usunięte: ${s.deleted}`;
-  } catch (e) { status = 'Błąd zapisu: ' + e.message; }
-  saving = false;
-  if (location.hash.startsWith('#grafik')) renderGrafik({ p: pid, m: curParams.m });
+// Kalendarz Google: wysyłka sama, kilka sekund po ostatniej zmianie (cały miesiąc wpisany = jedna synchronizacja)
+const SYNC_DELAY = 3000;
+function scheduleSync(pid) {
+  clearTimeout(syncT); syncT = null;
+  if (!G.settings?.api_url || !person(pid)?.calendar_id) { setStatus('Zapisano w Dom. Żeby zmiany trafiały do Kalendarza Google, uzupełnij połączenie w ustawieniach grafiku.'); return; }
+  setStatus('Zapisano — wyślę do kalendarza za chwilę…');
+  syncT = setTimeout(() => { syncT = null; if (painting) return scheduleSync(pid); syncNow(pid); }, SYNC_DELAY);
 }
+async function syncNow(pid) {
+  if (saving) return;
+  if (!gd.unsynced(pid).length) { syncErr = false; setStatus(`Zsynchronizowano ${hhmm()}`); return; }
+  saving = true; syncErr = false; setStatus('Wysyłanie do kalendarza…');
+  try { await gd.saveToCalendar(pid, ym => setStatus(`Wysyłanie: ${monthLabel(ym)}…`)); status = `Zsynchronizowano ${hhmm()}`; }
+  catch (e) { syncErr = true; status = 'Nie udało się wysłać do kalendarza: ' + e.message; }
+  saving = false;
+  if (location.hash.startsWith('#grafik') && !painting) renderGrafik({ p: pid, m: curParams.m }); else setStatus(status);
+}
+const hhmm = () => new Date().toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
 
 // ------------------------------------------------------------- pierwsze uruchomienie
 function renderSetup() {
@@ -225,6 +248,7 @@ const guess = (op, m) => (m.display_name || '').toLowerCase().startsWith((op.nam
 
 // ------------------------------------------------------------- ustawienia
 let calendars = [];
+const calItems = () => calendars.map(c => ({ value: c.id, label: esc(c.name) }));
 export function renderGrafikSettings() {
   gd.grEnsure();
   if (!G.loaded) { view.innerHTML = '<p class="muted center">Ładowanie…</p>'; return; }
@@ -237,16 +261,16 @@ export function renderGrafikSettings() {
     <form class="card" id="conn">
       <h2>Połączenie z Kalendarzem Google</h2>
       <p class="hint">Wspólne dla domu — ten sam Apps Script co dotąd.</p>
-      <input name="url" type="url" placeholder="https://script.google.com/macros/s/…/exec" value="${esc(s.api_url || '')}">
-      <input name="key" type="password" placeholder="Klucz API (API_KEY ze skryptu)" value="${esc(s.api_key || '')}" style="margin-top:8px">
+      <label class="field">Adres skryptu (kończy się na /exec)<input name="url" type="url" placeholder="https://script.google.com/…" value="${esc(s.api_url || '')}"></label>
+      <input name="key" type="password" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="API_KEY ze skryptu" aria-label="Klucz API" value="${esc(s.api_key || '')}" style="margin-top:8px">
       <div class="row"><button class="btn primary">Zapisz</button><button type="button" class="btn" id="ping">Testuj</button><button type="button" class="btn" id="cals">Lista kalendarzy</button></div>
       <p class="hint" id="cs"></p>
     </form>
     <form class="card" id="me">
       <h2>Mój grafik</h2>
       <label class="field">Imię w nazwie wydarzenia ({osoba})<input name="name" value="${esc(mine.name)}" required></label>
-      <label class="field">ID kalendarza<input name="cal" list="calList" value="${esc(mine.calendar_id || '')}" placeholder="adres@gmail.com"></label>
-      <datalist id="calList">${calendars.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join('')}</datalist>
+      <label class="field">ID kalendarza<input name="cal" value="${esc(mine.calendar_id || '')}" placeholder="adres@gmail.com" autocomplete="off"></label>
+      ${sugRow('calSugMe', calItems())}
       <div class="row"><label class="field">Kolor<input type="color" name="color" value="${esc(mine.color)}"></label>
         <label class="field">Norma dobowa (h)<input name="norm" inputmode="decimal" value="${mine.daily_norm}"></label></div>
       <button class="btn primary">Zapisz</button>
@@ -257,14 +281,17 @@ export function renderGrafikSettings() {
     ${catForm({ person_id: mine.id, name: '', short: '', color: '#64748b', all_day: false, start_time: '07:00', end_time: '19:00', template: '{osoba} {od}-{do}', kind: 'work', local: false }, mine, -1, 0)}
     ${G.people.filter(p => p.id !== mine.id).map(o => `<form class="card gr-other" data-id="${o.id}">
       <h2>Kalendarz: ${esc(o.name)}</h2>
-      <label class="field">ID kalendarza<input name="cal" list="calList" value="${esc(o.calendar_id || '')}" placeholder="adres@gmail.com"></label>
+      <label class="field">ID kalendarza<input name="cal" value="${esc(o.calendar_id || '')}" placeholder="adres@gmail.com" autocomplete="off"></label>
+      ${sugRow('calSug-' + o.id, calItems())}
       <p class="hint">Kategorie i grafik tej osoby zmienia ona sama na swoim telefonie.</p>
       <button class="btn primary">Zapisz</button>
     </form>`).join('')}`;
   const cs = view.querySelector('#cs');
+  bindSugRow(view, view.querySelector('#me [name=cal]'), 'calSugMe', calItems());
+  view.querySelectorAll('form.gr-other').forEach(f => bindSugRow(f, f.cal, 'calSug-' + f.dataset.id, calItems()));
   view.querySelector('#conn').onsubmit = e => { e.preventDefault(); guard(async () => { await gd.saveSettings(e.target.url.value.trim(), e.target.key.value.trim()); toast('Zapisano'); }); };
-  view.querySelector('#ping').onclick = async () => { cs.textContent = 'Łączenie…'; try { const r = await gd.api('ping'); cs.textContent = `Połączono (strefa: ${r.tz})`; } catch (e) { cs.textContent = 'Błąd: ' + e.message; } };
-  view.querySelector('#cals').onclick = async () => { cs.textContent = 'Pobieranie…'; try { calendars = (await gd.api('calendars')).calendars; renderGrafikSettings(); toast(`${calendars.length} kalendarzy — wybierz w polu ID kalendarza`); } catch (e) { cs.textContent = 'Błąd: ' + e.message; } };
+  view.querySelector('#ping').onclick = async () => { cs.textContent = 'Łączenie…'; try { const f = view.querySelector('#conn'); await gd.saveSettings(f.url.value.trim(), f.key.value.trim()); const r = await gd.api('ping'); cs.textContent = `Połączono (strefa: ${r.tz})`; } catch (e) { cs.textContent = 'Błąd: ' + e.message; } };
+  view.querySelector('#cals').onclick = async () => { cs.textContent = 'Pobieranie…'; try { calendars = (await gd.api('calendars')).calendars; renderGrafikSettings(); toast(`${calendars.length} kalendarzy — wybierz pod polem ID kalendarza`); } catch (e) { cs.textContent = 'Błąd: ' + e.message; } };
   view.querySelector('#me').onsubmit = e => { e.preventDefault(); const f = e.target;
     guard(async () => { await gd.savePerson({ id: mine.id, name: f.name.value.trim(), calendar_id: f.cal.value.trim(), color: f.color.value, daily_norm: parseFloat(f.norm.value.replace(',', '.')) || 8 }); toast('Zapisano'); }); };
   view.querySelectorAll('form.gr-other').forEach(f => f.onsubmit = e => { e.preventDefault();
@@ -288,7 +315,7 @@ function catForm(c, p, i, n) {
   const isNew = i < 0;
   return `<form class="card gr-cat" data-id="${c.id || ''}" style="--c:${esc(c.color)}">
     ${isNew ? '<h3 style="margin-top:0">+ Nowa kategoria</h3>' : ''}
-    <div class="gr-catrow"><input name="short" value="${esc(c.short)}" maxlength="5" placeholder="Skrót"><input name="name_" value="${esc(c.name)}" placeholder="Nazwa, np. Dzienna"><input type="color" name="color" value="${esc(c.color)}"></div>
+    <div class="gr-catrow"><input name="short" value="${esc(c.short)}" maxlength="5" placeholder="S" aria-label="Skrót (do 5 znaków)"><input name="name_" value="${esc(c.name)}" placeholder="Nazwa" aria-label="Nazwa zmiany, np. Dzienna"><input type="color" name="color" value="${esc(c.color)}"></div>
     <label class="field">Typ<select name="kind" style="width:100%">
       <option value="work" ${c.kind === 'work' ? 'selected' : ''}>praca — liczy się do czasu pracy</option>
       <option value="other" ${c.kind === 'other' ? 'selected' : ''}>dyżur / inne — poza czasem pracy</option>

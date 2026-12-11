@@ -1,10 +1,10 @@
 // Service worker: aplikacja otwiera się offline. Po każdej zmianie plików podbij VERSION.
-const VERSION = 'dom-v20';
+const VERSION = 'dom-v32';
 const SHELL = [
-  './', 'index.html', 'podglad.html', 'theme-boot.js', 'boot-error.js', 'podglad.js', 'tokens.css', 'styles.css', 'roboto-flex-latin.woff2', 'roboto-flex-latin-ext.woff2', 'manifest.webmanifest',
+  './', 'index.html', 'podglad.html', 'theme-boot.js', 'boot-error.js', 'podglad.js', 'kaucja.js', 'rosliny.js', 'rosliny-baza.js', 'tokens.css', 'styles.css', 'roboto-flex-latin.woff2', 'roboto-flex-latin-ext.woff2', 'manifest.webmanifest',
   'app.js', 'db.js', 'ui.js', 'split.js', 'wydatki.js', 'wyjazdy.js', 'zakupy.js', 'kuchnia.js', 'budzet.js', 'import.js', 'bank.js', 'dodatki.js', 'powiadomienia.js', 'raport.js', 'szukaj.js', 'config.js',
-  'supabase.js', 'jsbarcode.min.js', 'qrcode.js',
-  'grafik-dzis.js', 'icon-192.png', 'icon-512.png',
+  'supabase.js', 'kody.js', 'jsbarcode.min.js', 'qrcode.js',
+  'grafik-dzis.js', 'keypad.js', 'icon-192.png', 'icon-512.png',
   // Liczniki
   'l-app.js', 'l-db.js', 'calc.js', 'extras.js', 'xlsx.js', 'importParse.js', 'exceljs.min.js',
   // Grafik

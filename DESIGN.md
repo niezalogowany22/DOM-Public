@@ -77,6 +77,10 @@ Reguła: `styles.css` używa warstw 2 i 3. Prymitywy są tylko w `tokens.css`.
 | **Snackbar** `.toast` | inverse surface, róg 4, ≥ 48 dp, body medium | |
 | **Plakietka** `.nbadge` | 16 dp, pełna, error | |
 
+| **Skrót aplikacji** `.apptile` | kafelek 96 dp, róg 16, ikona w kontenerze 36 dp (kolor wg aplikacji), stan pod nazwą, plakietka = coś czeka | wciśnięty: róg 28 |
+| **Paragon kaucyjny** `.voucher` | wpis listy: nagłówek + kod na białym tle 170×56 + „Wykorzystany” | |
+| **Kafelki wymagań rośliny** `.ptile` | 2×2, róg 16 z jednym rogiem 4 do środka; światło = warning container, woda = tertiary, wilgotność = secondary, temp. = surface high | |
+
 **Decyzje własne (nie z M3):** karta główna budżetu/raportu z mieszanym kształtem (32/32/32/12) jako jedyny moment
 „hero”; kolory kafelków Start (tertiary/secondary container); szerokość okna 640 px; kod karty zawsze na białym tle.
 

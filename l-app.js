@@ -29,7 +29,8 @@ function route() {
   const [full, qs] = (location.hash.slice(1) || '').split('?');
   return { name: full.startsWith('l-') ? full.slice(2) : '', params: Object.fromEntries(new URLSearchParams(qs || '')) };
 }
-import { go } from './ui.js';
+import { go, icon, toast as uiToast } from './ui.js';
+import { keypadHTML, bindKeypad } from './keypad.js';
 db.onChange(() => { updateStatus(); const r = route(); if (r.name && !FORM_ROUTES.has(r.name)) render(); });
 
 function updateStatus() {
@@ -43,14 +44,15 @@ function updateStatus() {
 const SECTION = { odczyt: 'odczyty', stawki: 'wiecej', stawka: 'wiecej', okres: 'rozliczenia', ceny: 'wiecej',
                   wykresy: 'koszty', rachunki: 'koszty', wydatki: 'koszty', wydatek: 'koszty' };
 const lnav = name => { const act = SECTION[name] || name;
-  return `<div class="subnav lnav">${[['start', 'Przegląd'], ['odczyty', 'Odczyty'], ['koszty', 'Koszty'], ['rozliczenia', 'Rozliczenia'], ['wiecej', 'Opcje']]
-    .map(([r, l]) => `<a href="#l-${r}" class="${r === act ? 'on' : ''}">${l}</a>`).join('')}</div>`; };
+  return `<div class="lnavrow"><div class="subnav lnav">${[['start', 'Przegląd'], ['odczyty', 'Odczyty'], ['koszty', 'Koszty'], ['rozliczenia', 'Rozliczenia']]
+    .map(([r, l]) => `<a href="#l-${r}" class="${r === act ? 'on' : ''}">${l}</a>`).join('')}</div>
+    <a class="gear${act === 'wiecej' ? ' on' : ''}" href="#l-wiecej" aria-label="Opcje liczników">${icon('settings')}</a></div>`; };
 
 const SCREENS = {
   start: renderStart, odczyty: renderReadings, odczyt: renderReadingForm, koszty: renderCosts,
   rozliczenia: renderPeriods, okres: renderPeriodForm, stawki: renderTariffs, stawka: renderTariffForm,
   wiecej: renderMore,
-  wykresy: p => renderCharts(view, p), rachunki: p => renderBills(view, p), wydatki: p => renderExpenses(view, p), wydatek: p => renderExpenseForm(view, p), ceny: () => renderPrices(view),
+  wykresy: p => renderCosts({ ...p, s: 'wykresy' }), rachunki: p => renderCosts({ ...p, s: 'rachunki' }), wydatki: p => renderCosts({ ...p, s: 'wydatki' }), wydatek: p => renderExpenseForm(view, p), ceny: () => renderPrices(view),
 };
 function render() {
   const { name, params } = route();
@@ -65,42 +67,30 @@ function render() {
   updateStatus();
 }
 
-// ------------------------------------------------------------- START
+// ------------------------------------------------------------- START (Przegląd)
 function renderStart() {
   const today = currentMonth();
   const status = missingStatus(state.readings, today);
+  const missing = status.filter(s => s.last == null || s.missing > 0);
   const rows = buildMonths(state.readings, state.tariffs, addMonths(today, -14), addMonths(today, -1), state.expenses);
   const lastComplete = [...rows].reverse().find(r => r.complete);
   const active = state.periods.filter(p => p.start_month <= today && addMonths(p.end_month, 1) >= today);
+  const latestT = state.tariffs.length ? [...state.tariffs].sort((a, b) => a.valid_from < b.valid_from ? 1 : -1)[0] : null;
 
   view.innerHTML = `
-    <a class="btn primary big" href="#l-odczyt">+ Dodaj odczyt</a>
-    <section class="card">
-      <h2>Stan odczytów</h2>
-      <ul class="status">
-        ${status.map(s => {
-          const k = KINDS[s.kind];
-          const badge = s.last == null ? '<span class="badge neg">brak</span>'
-            : s.missing === 0 ? '<span class="badge pos">aktualne</span>'
-            : s.kind === 'prad' ? `<span class="badge wait">czeka na rachunek · ${s.missing} mc</span>`
-            : `<span class="badge wait">brak ${s.missing} mc</span>`;
-          return `<li><b>${k.label}</b><span class="muted">${s.last ? 'ostatni: za ' + monthLabel(s.last) : 'brak odczytów'}</span>${badge}</li>`;
-        }).join('')}
-      </ul>
-    </section>
+    ${lastComplete ? `<a class="money lmoney" href="#l-koszty"><span class="main"><span class="mv num">${fmtZl(lastComplete.czynsz)}</span><span class="ml">czynsz wg zużycia, ${monthLabel(lastComplete.month)}</span></span>
+      <span class="side"><span class="sv num ${sign(lastComplete.roznica)}">${fmtDiff(lastComplete.roznica)}</span><span class="ml">${lastComplete.roznica > 0.005 ? 'nadpłata' : lastComplete.roznica < -0.005 ? 'dopłata' : 'różnica'} do zaliczki</span></span></a>
+      <div class="lkv"><div class="kvrow"><span>Zaliczka w czynszu</span><b class="num">${fmtZl(lastComplete.zaliczka)}</b></div>
+        <div class="kvrow"><span>Prąd</span><b class="num">${lastComplete.prad == null ? '<span class="muted">czeka na rachunek</span>' : fmtZl(lastComplete.prad)}</b></div></div>` : ''}
+    ${missing.length ? `<h2 class="sh">Brakujące odczyty</h2>
+      <ul class="status">${missing.map(s => { const k = KINDS[s.kind];
+        const badge = s.last == null ? '<span class="badge neg">brak</span>' : s.kind === 'prad' ? `<span class="badge wait">${s.missing} mc</span>` : `<span class="badge wait">brak ${s.missing} mc</span>`;
+        return `<li><b>${k.label}</b><span class="muted">${s.last ? 'ostatni: za ' + monthLabel(s.last) : 'brak odczytów'}</span>${badge}</li>`; }).join('')}</ul>
+      <a class="btn primary big" href="#l-odczyt">+ Dodaj odczyt</a>`
+    : `<p class="lok">${icon('check')}<span>Wszystkie liczniki odczytane za ${monthLabel(addMonths(today, -1))}</span><a class="btn small" href="#l-odczyt">Dodaj odczyt</a></p>`}
+    ${latestT ? `<a class="lrow" href="#l-stawki"><span class="tt"><b>Stawki</b><small>obowiązują od ${monthFrom(latestT.valid_from)}</small></span><span class="go">Zmień stawki</span></a>` : ''}
     ${active.map(p => periodCard(p, true)).join('')}
-    ${lastComplete ? `
-    <section class="card">
-      <h2>Ostatni pełny miesiąc: ${monthLabel(lastComplete.month)}</h2>
-      <dl class="kv">
-        <dt>Czynsz wg zużycia</dt><dd>${fmtZl(lastComplete.czynsz)}</dd>
-        <dt>Zaliczka w czynszu</dt><dd>${fmtZl(lastComplete.zaliczka)}</dd>
-        <dt>Różnica</dt><dd class="${sign(lastComplete.roznica)}">${fmtDiff(lastComplete.roznica)}</dd>
-        <dt>Prąd</dt><dd>${lastComplete.prad == null ? '<span class="muted">czeka na rachunek</span>' : fmtZl(lastComplete.prad)}</dd>
-      </dl>
-      <a class="link" href="#l-koszty">Wszystkie koszty →</a>
-    </section>` : ''}
-    ${!state.tariffs.length ? `<section class="card warn"><b>Brak stawek.</b> Dodaj stawki albo zaimportuj plik z Excela w zakładce <a href="#l-wiecej">Więcej</a>.</section>` : ''}
+    ${!state.tariffs.length ? `<section class="card warn"><b>Brak stawek.</b> <a href="#l-stawki">Dodaj stawki</a> albo zaimportuj plik z Excela w <a href="#l-wiecej">opcjach liczników</a>.</section>` : ''}
   `;
 }
 
@@ -130,8 +120,88 @@ function renderReadings(params) {
   view.querySelectorAll('tr[data-m]').forEach(tr => tr.onclick = () => go('l-odczyt?m=' + tr.dataset.m));
 }
 
-// ------------------------------------------------------------- ODCZYT (formularz)
+// ------------------------------------------------------------- ODCZYT: przebieg po licznikach (raz w miesiącu, wszystkie naraz)
+let wiz = null, wizUnbind = null;
+const prevReading = (k, month) => state.readings.filter(r => r.kind === k && r.month < month).sort((a, b) => a.month < b.month ? 1 : -1)[0];
+function wizardMonth() {
+  const m0 = addMonths(currentMonth(), -1);
+  for (const m of [m0, currentMonth()]) if (Object.keys(KINDS).some(k => !state.readings.some(r => r.kind === k && r.month === m))) return m;
+  return null;
+}
+function renderWizard(month) {
+  if (!wiz || wiz.month !== month) wiz = { month, i: 0, vals: {}, confirmed: false };
+  const keys = Object.keys(KINDS), n = keys.length;
+  wizUnbind?.(); wizUnbind = null;
+  if (wiz.i >= n) {
+    const entered = keys.filter(k => wiz.vals[k]);
+    view.innerHTML = `<section class="lwiz">
+      <h2>Odczyty za ${monthLabel(month)}</h2><p class="step">gotowe</p>
+      ${entered.length ? `<div class="lsum">${entered.map(k => `<div class="kvrow"><span>${KINDS[k].label}</span><b class="num">${esc(wiz.vals[k])} ${KINDS[k].unit}</b></div>`).join('')}</div>`
+        : '<p class="muted">Nie wpisano żadnego stanu.</p>'}
+      <div class="row"><button type="button" class="btn" id="lback">Wstecz</button><button type="button" class="btn primary" id="lsave" ${entered.length ? '' : 'disabled'}>Zapisz odczyty</button></div>
+    </section>`;
+    view.querySelector('#lback').onclick = () => { wiz.i = n - 1; renderWizard(month); };
+    view.querySelector('#lsave').onclick = () => {
+      for (const k of entered) db.saveReading({ kind: k, month, value: parseNum(wiz.vals[k]), read_on: new Date().toLocaleDateString('sv-SE'), note: null, bill_amount: null, swap_old_final: null, swap_new_start: null });
+      wiz = null;
+      toast(state.online ? 'Zapisano odczyty' : 'Zapisano w telefonie — wyśle się po odzyskaniu sieci');
+      go('l-start');
+    };
+    return;
+  }
+  const k = keys[wiz.i], K = KINDS[k], p = prevReading(k, month);
+  const next = keys[wiz.i + 1];
+  view.innerHTML = `<section class="lwiz">
+    <div class="row between" style="margin:0"><h2>Odczyty za ${monthLabel(month)}</h2><span class="step">${wiz.i + 1} z ${n}</span></div>
+    <div class="meter">${K.label} <small>${K.unit}</small></div>
+    <p class="prev">${p ? `poprzednio ${fmtNum(p.value, K.decimals)} (${monthLabel(p.month)})` : 'pierwszy odczyt — zużycie policzy się od następnego'}</p>
+    <div class="amt-row"><div class="amt-big" tabindex="0" role="textbox" aria-label="Stan licznika ${esc(K.label)}" aria-live="polite"><span class="v num">${esc(wiz.vals[k] || '')}</span><span class="caret" aria-hidden="true"></span></div><span class="cur">${K.unit}</span></div>
+    <p class="use"></p>
+    <div class="lwarn" role="alert"></div>
+    <div class="row">${wiz.i ? '<button type="button" class="btn" id="lback">Wstecz</button>' : ''}<button type="button" class="btn" id="lskip">Pomiń — nie mam tego licznika</button></div>
+    <a class="link" href="#l-odczyt?m=${month}&full=1">Wymiana licznika albo kwota rachunku? Pełny formularz</a>
+    <div class="kpbar">${keypadHTML()}<button type="button" class="btn primary save" id="lnext">${next ? `Dalej: ${KINDS[next].label}` : 'Dalej: podsumowanie'}</button></div>
+  </section>`;
+  const v = view.querySelector('.amt-big .v'), use = view.querySelector('.use'), warn = view.querySelector('.lwarn'), nextBtn = view.querySelector('#lnext');
+  const label = nextBtn.textContent;
+  const upd = () => {
+    const x = parseNum(wiz.vals[k]);
+    v.textContent = wiz.vals[k] || '';
+    use.textContent = x != null && p ? `${x - p.value >= 0 ? '+' : '−'}${fmtNum(Math.abs(x - p.value), K.decimals)} ${K.unit} zużycia` : '';
+    wiz.confirmed = false; warn.textContent = ''; nextBtn.textContent = label;
+  };
+  wizUnbind = bindKeypad(view.querySelector('.lwiz'), () => wiz.vals[k] || '', t => { wiz.vals[k] = t; upd(); }, { maxDec: K.decimals, maxInt: 7 });
+  upd();
+  view.querySelector('#lback')?.addEventListener('click', () => { wiz.i--; renderWizard(month); });
+  view.querySelector('#lskip').onclick = () => { delete wiz.vals[k]; wiz.i++; renderWizard(month); };
+  nextBtn.onclick = () => {
+    const x = parseNum(wiz.vals[k]);
+    if (x != null && !wiz.confirmed) {
+      const w = validateReading(state.readings, k, month, x, null);
+      if (w.length) { warn.innerHTML = w.map(t => `<p>${esc(t)}</p>`).join(''); wiz.confirmed = true; nextBtn.textContent = 'Dalej mimo to'; return; }
+    }
+    wiz.i++; renderWizard(month);
+  };
+}
+addEventListener('hashchange', () => { if (!location.hash.startsWith('#l-odczyt')) { wizUnbind?.(); wizUnbind = null; } });
+
+// Start w Dom: przypomnienie o rachunku za prąd (odczyt jest, kwoty brak)
+export function licznikiBillDue() {
+  const from = addMonths(currentMonth(), -3);
+  const r = state.readings.filter(r => r.kind === 'prad' && r.month >= from).sort((a, b) => a.month < b.month ? 1 : -1)[0];
+  return r && r.bill_amount == null ? { month: r.month, label: monthLabel(r.month) } : null;
+}
+export function licznikiReadingsDue() {
+  if (!state.readings.length) return null;
+  const m = addMonths(currentMonth(), -1);
+  const missing = Object.keys(KINDS).filter(k => !state.readings.some(r => r.kind === k && r.month === m));
+  return missing.length ? { month: m, label: monthLabel(m), missing: missing.map(k => KINDS[k].label) } : null;
+}
+export function warmLiczniki() { if (!started) renderLiczniki(); }
+
+// ------------------------------------------------------------- ODCZYT (pełny formularz: edycja, wymiana licznika, kwota rachunku)
 function renderReadingForm(params) {
+  if (!params.m && !params.full) { const wm = wizardMonth(); if (wm) return renderWizard(wm); }
   const month = params.m || addMonths(currentMonth(), -1);
   const existing = k => state.readings.find(r => r.kind === k && r.month === month);
   const prevOf = k => state.readings.filter(r => r.kind === k && r.month < month).sort((a, b) => a.month < b.month ? 1 : -1)[0];
@@ -235,9 +305,8 @@ function renderCosts(params) {
   const fullPrev = prev.filter(r => full.some(f => f.month.slice(5) === r.month.slice(5)) && r.complete);
 
   view.innerHTML = `
-    ${subnav('koszty', year)}
-    <div class="row between">
-      <select id="year">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select>
+    <div class="row between costhead">
+      <select id="year" aria-label="Rok">${years.map(y => `<option ${y === year ? 'selected' : ''}>${y}</option>`).join('')}</select>
       <span class="muted">${full.length} pełnych mies.</span>
     </div>
     <section class="card">
@@ -253,9 +322,21 @@ function renderCosts(params) {
         const a = useSum(full, k), b = useSum(fullPrev, k); const pct = b ? (a - b) / b * 100 : null;
         return `<dt>${K.label}</dt><dd>${fmtNum(a, 1)} ${K.unit} <small class="${pct > 0 ? 'neg' : 'pos'}">${pct == null ? '' : (pct > 0 ? '+' : '') + pct.toFixed(0) + '%'}</small></dd>`; }).join('')}</dl>` : ''}
     </section>
+    <div class="jump" role="group" aria-label="Przejdź do sekcji">${[['miesiace', 'Miesiące'], ['wykresy', 'Wykresy'], ['wydatki', 'Wydatki'], ['rachunki', 'Rachunki']]
+      .map(([id, l]) => `<button type="button" class="sug" data-jump="${id}">${l}</button>`).join('')}</div>
+    <section id="sec-miesiace"><h2 class="sh">Miesiące</h2>
     ${shown.length ? '' : '<p class="muted center">Brak danych za ten rok.</p>'}
-    ${[...shown].reverse().map(r => monthCard(r, prev.find(p => p.month.slice(5) === r.month.slice(5)))).join('')}
+    ${[...shown].reverse().map(r => monthCard(r, prev.find(p => p.month.slice(5) === r.month.slice(5)))).join('')}</section>
+    <section id="sec-wykresy" class="csec"><h2 class="sh">Wykresy</h2><div></div></section>
+    <section id="sec-wydatki" class="csec"><h2 class="sh">Wydatki jednorazowe</h2><div></div></section>
+    <section id="sec-rachunki" class="csec"><h2 class="sh">Rachunki za prąd</h2><div></div></section>
   `;
+  const sp = { ...params, y: String(year) };
+  renderCharts(view.querySelector('#sec-wykresy > div'), sp, { embed: true });
+  renderExpenses(view.querySelector('#sec-wydatki > div'), sp, { embed: true });
+  renderBills(view.querySelector('#sec-rachunki > div'), sp, { embed: true });
+  view.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => document.getElementById('sec-' + b.dataset.jump)?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  if (params.s) setTimeout(() => document.getElementById('sec-' + params.s)?.scrollIntoView({ block: 'start' }), 0);
   view.querySelector('#year').onchange = e => go('l-koszty?y=' + e.target.value);
 }
 
@@ -489,7 +570,7 @@ function renderMore() {
     <section class="card">
       <h2>Eksport do Excela</h2>
       <div class="row">
-        <select id="exYear">${years.map(y => `<option value="${y}">${y}</option>`).join('')}<option value="all">Wszystkie lata</option></select>
+        <select id="exYear" aria-label="Rok do eksportu">${years.map(y => `<option value="${y}">${y}</option>`).join('')}<option value="all">Wszystkie lata</option></select>
         <button class="btn primary" id="exBtn">Pobierz .xlsx</button>
       </div>
     </section>

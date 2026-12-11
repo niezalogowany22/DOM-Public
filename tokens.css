@@ -8,12 +8,13 @@
    Zasada: styles.css używa tylko warstwy 2 i 3.
    ===================================================================== */
 
-/* ---------- font: Roboto Flex (SIL OFL 1.1), zmienna grubość, lokalnie ---------- */
+/* ---------- font: Roboto Flex (SIL OFL 1.1), osie opsz/wdth/wght (fontsource „full”), lokalnie ---------- */
 @font-face {
   font-family: 'Roboto Flex';
   font-style: normal;
   font-display: swap;
   font-weight: 100 1000;
+  font-stretch: 25% 151%;
   src: url(roboto-flex-latin-ext.woff2) format('woff2-variations');
   unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
 }
@@ -22,6 +23,7 @@
   font-style: normal;
   font-display: swap;
   font-weight: 100 1000;
+  font-stretch: 25% 151%;
   src: url(roboto-flex-latin.woff2) format('woff2-variations');
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
@@ -362,4 +364,28 @@
   --radius: var(--card-radius);
   --c1: var(--color-meter-1);
   --c2: var(--color-meter-2);
+}
+
+/* ---------- 2c. KIERUNEK A (nowy wygląd, etap 21+) ----------
+   Spokojne tło, ciemny atrament, teal jako akcja, mięta jako miejsce szybkiego wpisu.
+   Nowe/zmienione ekrany używają tylko tych nazw. */
+:root {
+  --a-ground: #f3f6f4; --a-surface: #ffffff; --a-ink: #17211e; --a-muted: #4a5652; --a-line: #d3dbd8;
+  --a-teal: #1f6b5c; --a-on-teal: #ffffff; --a-mint: #a8f0de; --a-on-mint: #17211e;
+  --a-danger: #b3261e; --a-warn: #8a5a00;
+  --a-snack-bg: #17211e; --a-snack-fg: #ffffff; --a-snack-action: #a8f0de;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+  --a-ground: #0f1513; --a-surface: #1b211f; --a-ink: #e3eae6; --a-muted: #bec9c5; --a-line: #303634;
+  --a-teal: #8cd5c3; --a-on-teal: #00382e; --a-mint: #1f4f45; --a-on-mint: #d6f5ec;
+  --a-danger: #ffb4ab; --a-warn: #f0c048;
+  --a-snack-bg: #e3eae6; --a-snack-fg: #171d1b; --a-snack-action: #1f6b5c;
+  }
+}
+:root[data-theme="dark"] {
+  --a-ground: #0f1513; --a-surface: #1b211f; --a-ink: #e3eae6; --a-muted: #bec9c5; --a-line: #303634;
+  --a-teal: #8cd5c3; --a-on-teal: #00382e; --a-mint: #1f4f45; --a-on-mint: #d6f5ec;
+  --a-danger: #ffb4ab; --a-warn: #f0c048;
+  --a-snack-bg: #e3eae6; --a-snack-fg: #171d1b; --a-snack-action: #1f6b5c;
 }
